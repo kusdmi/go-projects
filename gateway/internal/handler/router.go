@@ -1,6 +1,10 @@
-package api
+package handler
 
-import "net/http"
+import (
+	"net/http"
+
+	"example.com/finance/gateway/internal/middleware"
+)
 
 func NewRouter(l Ledger) http.Handler {
 	h := NewHandler(l)
@@ -13,5 +17,5 @@ func NewRouter(l Ledger) http.Handler {
 	mux.HandleFunc("GET /api/budgets", h.ListBudgets)
 	mux.HandleFunc("GET /api/reports/summary", h.GetReportSummary)
 
-	return LoggingMiddleware(mux)
+	return middleware.Logging(mux)
 }

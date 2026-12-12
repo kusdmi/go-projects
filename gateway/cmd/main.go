@@ -10,8 +10,8 @@ import (
 	"syscall"
 	"time"
 
-	"example.com/finance/gateway/internal/api"
 	"example.com/finance/gateway/internal/config"
+	"example.com/finance/gateway/internal/handler"
 	"example.com/finance/ledger"
 )
 
@@ -40,7 +40,7 @@ func run() error {
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           api.NewRouter(l),
+		Handler:           handler.NewRouter(l),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
