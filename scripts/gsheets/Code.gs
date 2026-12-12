@@ -1,3 +1,5 @@
+/** @OnlyCurrentDoc */
+
 const SHEET_SETTINGS = 'Настройки';
 const SHEET_TRANSACTIONS = 'Транзакции';
 const SHEET_BUDGETS = 'Бюджеты';
