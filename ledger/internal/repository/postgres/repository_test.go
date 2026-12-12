@@ -103,7 +103,10 @@ func TestTransactionRepository(t *testing.T) {
 		t.Fatalf("list transactions: %v", err)
 	}
 	if len(list) != len(txs) {
-		t.Errorf("expected %d transactions, got %d", len(txs), len(list))
+		t.Fatalf("expected %d transactions, got %d", len(txs), len(list))
+	}
+	if last := list[len(list)-1]; last.Date != "2025-09-10" || last.Description != "lunch" {
+		t.Errorf("unexpected oldest transaction: %+v", last)
 	}
 
 	spent, err := repo.CategorySpent(ctx, "food")

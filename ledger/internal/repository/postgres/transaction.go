@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	"example.com/finance/ledger/internal/domain"
 )
@@ -41,10 +42,12 @@ func (r *TransactionRepository) List(ctx context.Context) ([]domain.Transaction,
 	for rows.Next() {
 		var tx domain.Transaction
 		var desc sql.NullString
-		if err := rows.Scan(&tx.ID, &tx.Amount, &tx.Category, &desc, &tx.Date); err != nil {
+		var date time.Time
+		if err := rows.Scan(&tx.ID, &tx.Amount, &tx.Category, &desc, &date); err != nil {
 			return nil, fmt.Errorf("scan transaction: %w", err)
 		}
 		tx.Description = desc.String
+		tx.Date = date.Format(time.DateOnly)
 		txs = append(txs, tx)
 	}
 	return txs, rows.Err()
