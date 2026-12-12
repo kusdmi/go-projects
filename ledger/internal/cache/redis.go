@@ -11,19 +11,21 @@ import (
 )
 
 // Connect подключается к Redis и проверяет соединение командой PING.
-// Таймауты короткие: если Redis пропадёт во время работы, запросы не должны долго ждать кеш.
+// Таймауты короткие, повторов нет: кеш необязателен, и если Redis пропал,
+// запрос должен сразу идти в БД, а не ждать переподключения.
 func Connect(ctx context.Context, addr, password string, db int) (*redis.Client, error) {
 	client := redis.NewClient(&redis.Options{
-		Addr:         addr,
-		Password:     password,
-		DB:           db,
-		DialTimeout:  time.Second,
-		ReadTimeout:  500 * time.Millisecond,
-		WriteTimeout: 500 * time.Millisecond,
-		MaxRetries:   1,
+		Addr:          addr,
+		Password:      password,
+		DB:            db,
+		DialTimeout:   time.Second,
+		ReadTimeout:   500 * time.Millisecond,
+		WriteTimeout:  500 * time.Millisecond,
+		MaxRetries:    -1,
+		DialerRetries: 1,
 	})
 
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 
 	if err := client.Ping(ctx).Err(); err != nil {
