@@ -41,17 +41,19 @@ func run() error {
 		return err
 	}
 
+	caches := usecase.Caches{ReportTTL: cfg.ReportCacheTTL}
 	rdb, err := cache.Connect(ctx, cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
 	if err != nil {
-		return err
+		slog.Warn("redis unavailable, working without cache", "addr", cfg.RedisAddr, "err", err)
+	} else {
+		defer rdb.Close()
+		caches.Reports = cache.New(rdb)
 	}
-	defer rdb.Close()
 
 	svc := usecase.New(
 		postgres.NewBudgetRepository(db),
 		postgres.NewTransactionRepository(db),
-		cache.New(rdb),
-		cfg.ReportCacheTTL,
+		caches,
 	)
 
 	lis, err := net.Listen("tcp", cfg.GRPCAddr)

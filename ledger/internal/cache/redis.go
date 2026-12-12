@@ -10,11 +10,17 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+// Connect подключается к Redis и проверяет соединение командой PING.
+// Таймауты короткие: если Redis пропадёт во время работы, запросы не должны долго ждать кеш.
 func Connect(ctx context.Context, addr, password string, db int) (*redis.Client, error) {
 	client := redis.NewClient(&redis.Options{
-		Addr:     addr,
-		Password: password,
-		DB:       db,
+		Addr:         addr,
+		Password:     password,
+		DB:           db,
+		DialTimeout:  time.Second,
+		ReadTimeout:  500 * time.Millisecond,
+		WriteTimeout: 500 * time.Millisecond,
+		MaxRetries:   1,
 	})
 
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -29,6 +35,7 @@ func Connect(ctx context.Context, addr, password string, db int) (*redis.Client,
 	return client, nil
 }
 
+// Redis — кеш поверх go-redis, значения хранятся как есть (у нас JSON-строки).
 type Redis struct {
 	client *redis.Client
 }

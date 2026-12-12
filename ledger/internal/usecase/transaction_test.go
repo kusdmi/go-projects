@@ -86,7 +86,7 @@ func TestAddTransaction(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			txs := &fakeTransactions{items: tt.existing, budgets: tt.budgets}
-			svc := New(&fakeBudgets{}, txs, &fakeCache{}, 0)
+			svc := New(&fakeBudgets{}, txs, Caches{})
 
 			err := svc.AddTransaction(context.Background(), &tt.tx)
 			if !errors.Is(err, tt.wantErr) {
@@ -116,7 +116,7 @@ func TestAddTransactionInvalid(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			txs := &fakeTransactions{}
-			svc := New(&fakeBudgets{}, txs, &fakeCache{}, 0)
+			svc := New(&fakeBudgets{}, txs, Caches{})
 
 			if err := svc.AddTransaction(context.Background(), &tt.tx); err == nil {
 				t.Fatal("expected validation error, got nil")
@@ -130,7 +130,7 @@ func TestAddTransactionInvalid(t *testing.T) {
 
 func TestAddTransactionRepositoryError(t *testing.T) {
 	dbErr := errors.New("connection refused")
-	svc := New(&fakeBudgets{}, &fakeTransactions{addErr: dbErr}, &fakeCache{}, 0)
+	svc := New(&fakeBudgets{}, &fakeTransactions{addErr: dbErr}, Caches{})
 
 	err := svc.AddTransaction(context.Background(), &domain.Transaction{UserID: 1, Amount: 1000, Category: "food", Date: "2025-09-10"})
 	if !errors.Is(err, dbErr) {
@@ -155,7 +155,7 @@ func TestListTransactionsFilter(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			txs := &fakeTransactions{}
-			svc := New(&fakeBudgets{}, txs, &fakeCache{}, 0)
+			svc := New(&fakeBudgets{}, txs, Caches{})
 
 			_, err := svc.ListTransactions(context.Background(), 1, tt.in)
 			if tt.wantErr {

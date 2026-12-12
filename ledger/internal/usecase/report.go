@@ -21,10 +21,8 @@ func (s *Service) GetReportSummary(ctx context.Context, userID int64, from, to s
 
 	key := fmt.Sprintf("report:summary:%d:%s:%s", userID, from, to)
 	if report, ok := s.cachedReport(ctx, key); ok {
-		slog.Info("cache hit", "key", key)
 		return report, nil
 	}
-	slog.Info("cache miss", "key", key)
 
 	spent, err := s.transactions.SummaryByCategory(ctx, userID, from, to)
 	if err != nil {
@@ -36,26 +34,21 @@ func (s *Service) GetReportSummary(ctx context.Context, userID int64, from, to s
 	}
 	report := domain.BuildReport(from, to, spent, budgets)
 
-	data, err := json.Marshal(report)
-	if err != nil {
-		return domain.Report{}, fmt.Errorf("marshal report summary: %w", err)
-	}
-	if err := s.reportCache.Set(ctx, key, data, s.reportTTL); err != nil {
-		slog.Warn("cache set failed", "key", key, "err", err)
-	} else {
-		slog.Info("cache set", "key", key, "ttl", s.reportTTL.String())
-	}
-
+	s.cacheReport(ctx, key, report)
 	return report, nil
 }
 
 func (s *Service) cachedReport(ctx context.Context, key string) (domain.Report, bool) {
-	data, ok, err := s.reportCache.Get(ctx, key)
+	if s.caches.Reports == nil {
+		return domain.Report{}, false
+	}
+	data, ok, err := s.caches.Reports.Get(ctx, key)
 	if err != nil {
 		slog.Warn("cache get failed", "key", key, "err", err)
 		return domain.Report{}, false
 	}
 	if !ok {
+		slog.Info("cache miss", "key", key)
 		return domain.Report{}, false
 	}
 
@@ -65,5 +58,22 @@ func (s *Service) cachedReport(ctx context.Context, key string) (domain.Report, 
 		slog.Warn("cache value is broken", "key", key, "err", err)
 		return domain.Report{}, false
 	}
+	slog.Info("cache hit", "key", key)
 	return report, true
+}
+
+func (s *Service) cacheReport(ctx context.Context, key string, report domain.Report) {
+	if s.caches.Reports == nil {
+		return
+	}
+	data, err := json.Marshal(report)
+	if err != nil {
+		slog.Warn("marshal report for cache", "key", key, "err", err)
+		return
+	}
+	if err := s.caches.Reports.Set(ctx, key, data, s.caches.ReportTTL); err != nil {
+		slog.Warn("cache set failed", "key", key, "err", err)
+		return
+	}
+	slog.Info("cache set", "key", key, "ttl", s.caches.ReportTTL.String())
 }

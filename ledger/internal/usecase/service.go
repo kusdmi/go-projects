@@ -28,18 +28,23 @@ type ReportCache interface {
 	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
 }
 
+// Caches — кеши сервиса. Нулевое значение (или nil в поле кеша) — работа без кеша,
+// например когда Redis недоступен при старте.
+type Caches struct {
+	Reports   ReportCache
+	ReportTTL time.Duration
+}
+
 type Service struct {
 	budgets      BudgetRepository
 	transactions TransactionRepository
-	reportCache  ReportCache
-	reportTTL    time.Duration
+	caches       Caches
 }
 
-func New(budgets BudgetRepository, transactions TransactionRepository, reportCache ReportCache, reportTTL time.Duration) *Service {
+func New(budgets BudgetRepository, transactions TransactionRepository, caches Caches) *Service {
 	return &Service{
 		budgets:      budgets,
 		transactions: transactions,
-		reportCache:  reportCache,
-		reportTTL:    reportTTL,
+		caches:       caches,
 	}
 }

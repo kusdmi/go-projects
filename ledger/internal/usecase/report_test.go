@@ -16,7 +16,7 @@ func TestGetReportSummary(t *testing.T) {
 		{UserID: 1, Category: "food", Limit: 100000},
 		{UserID: 2, Category: "taxi", Limit: 100},
 	}}
-	svc := New(budgets, txs, &fakeCache{}, time.Minute)
+	svc := New(budgets, txs, Caches{})
 
 	got, err := svc.GetReportSummary(context.Background(), 1, "2025-09-01", "2025-09-30")
 	if err != nil {
@@ -33,7 +33,7 @@ func TestGetReportSummary(t *testing.T) {
 
 func TestGetReportSummaryInvalidPeriod(t *testing.T) {
 	txs := &fakeTransactions{}
-	svc := New(&fakeBudgets{}, txs, &fakeCache{}, time.Minute)
+	svc := New(&fakeBudgets{}, txs, Caches{})
 
 	_, err := svc.GetReportSummary(context.Background(), 1, "2025-09-30", "2025-09-01")
 	var ve *domain.ValidationError
@@ -50,7 +50,7 @@ func TestGetReportSummaryCache(t *testing.T) {
 	txs := &fakeTransactions{summary: map[string]int64{"food": 200000}}
 	budgets := &fakeBudgets{items: []domain.Budget{{UserID: 1, Category: "food", Limit: 400000}}}
 	cache := &fakeCache{}
-	svc := New(budgets, txs, cache, 30*time.Second)
+	svc := New(budgets, txs, Caches{Reports: cache, ReportTTL: 30 * time.Second})
 
 	first, err := svc.GetReportSummary(ctx, 1, "2025-09-01", "2025-09-30")
 	if err != nil {
@@ -83,7 +83,7 @@ func TestGetReportSummaryIgnoresOldCacheFormat(t *testing.T) {
 	cache := &fakeCache{data: map[string][]byte{
 		"report:summary:1:2025-09-01:2025-09-30": []byte(`{"food":100}`),
 	}}
-	svc := New(&fakeBudgets{}, txs, cache, time.Minute)
+	svc := New(&fakeBudgets{}, txs, Caches{Reports: cache, ReportTTL: time.Minute})
 
 	report, err := svc.GetReportSummary(context.Background(), 1, "2025-09-01", "2025-09-30")
 	if err != nil {
@@ -96,7 +96,7 @@ func TestGetReportSummaryIgnoresOldCacheFormat(t *testing.T) {
 
 func TestGetReportSummaryCacheError(t *testing.T) {
 	txs := &fakeTransactions{summary: map[string]int64{"food": 200000}}
-	svc := New(&fakeBudgets{}, txs, &fakeCache{getErr: errors.New("redis down")}, time.Second)
+	svc := New(&fakeBudgets{}, txs, Caches{Reports: &fakeCache{getErr: errors.New("redis down")}, ReportTTL: time.Second})
 
 	report, err := svc.GetReportSummary(context.Background(), 1, "2025-09-01", "2025-09-30")
 	if err != nil {
@@ -110,7 +110,7 @@ func TestGetReportSummaryCacheError(t *testing.T) {
 func TestGetReportSummaryCacheIsPerUser(t *testing.T) {
 	ctx := context.Background()
 	txs := &fakeTransactions{summary: map[string]int64{"food": 200000}}
-	svc := New(&fakeBudgets{}, txs, &fakeCache{}, time.Minute)
+	svc := New(&fakeBudgets{}, txs, Caches{Reports: &fakeCache{}, ReportTTL: time.Minute})
 
 	if _, err := svc.GetReportSummary(ctx, 1, "2025-09-01", "2025-09-30"); err != nil {
 		t.Fatal(err)
@@ -125,7 +125,7 @@ func TestGetReportSummaryCacheIsPerUser(t *testing.T) {
 
 func TestGetReportSummaryBudgetsError(t *testing.T) {
 	dbErr := errors.New("connection refused")
-	svc := New(&fakeBudgets{err: dbErr}, &fakeTransactions{}, &fakeCache{}, time.Minute)
+	svc := New(&fakeBudgets{err: dbErr}, &fakeTransactions{}, Caches{})
 
 	if _, err := svc.GetReportSummary(context.Background(), 1, "2025-09-01", "2025-09-30"); !errors.Is(err, dbErr) {
 		t.Errorf("expected wrapped db error, got %v", err)
