@@ -7,11 +7,13 @@ import (
 	"example.com/finance/gateway/internal/middleware"
 )
 
-func NewRouter(l Ledger) http.Handler {
-	h := NewHandler(l)
+func NewRouter(l Ledger, a Auth) http.Handler {
+	h := NewHandler(l, a)
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /ping", Ping)
+	mux.HandleFunc("POST /api/auth/register", h.Register)
+	mux.HandleFunc("POST /api/auth/login", h.Login)
 	mux.HandleFunc("POST /api/transactions", h.CreateTransaction)
 	mux.HandleFunc("GET /api/transactions", h.ListTransactions)
 	mux.HandleFunc("GET /api/transactions/export.csv", h.ExportTransactions)

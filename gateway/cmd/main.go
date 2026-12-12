@@ -38,9 +38,15 @@ func run() error {
 	}
 	defer ledger.Close()
 
+	auth, err := client.NewAuth(cfg.AuthGRPCAddr, cfg.AuthTimeout)
+	if err != nil {
+		return err
+	}
+	defer auth.Close()
+
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           handler.NewRouter(ledger),
+		Handler:           handler.NewRouter(ledger, auth),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -48,7 +54,7 @@ func run() error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		slog.Info("gateway started", "addr", cfg.HTTPAddr, "ledger", cfg.LedgerGRPCAddr)
+		slog.Info("gateway started", "addr", cfg.HTTPAddr, "ledger", cfg.LedgerGRPCAddr, "auth", cfg.AuthGRPCAddr)
 		errCh <- srv.ListenAndServe()
 	}()
 

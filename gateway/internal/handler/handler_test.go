@@ -68,6 +68,10 @@ func (f *fakeLedger) ExportTransactions(_ context.Context, userID int64, from, t
 	return []byte("date,amount,category,description\n2025-09-10,450.50,food,lunch\n"), nil
 }
 
+func newRouter(l *fakeLedger) http.Handler {
+	return NewRouter(l, &fakeAuth{})
+}
+
 func doRequest(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
@@ -95,7 +99,7 @@ func assertError(t *testing.T, w *httptest.ResponseRecorder, wantCode string) {
 }
 
 func TestPing(t *testing.T) {
-	w := doRequest(t, NewRouter(&fakeLedger{}), http.MethodGet, "/ping", "")
+	w := doRequest(t, newRouter(&fakeLedger{}), http.MethodGet, "/ping", "")
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d", w.Code)
@@ -108,7 +112,7 @@ func TestPing(t *testing.T) {
 func TestBudgetHandlers(t *testing.T) {
 	t.Run("create budget", func(t *testing.T) {
 		fake := &fakeLedger{}
-		w := doRequest(t, NewRouter(fake), http.MethodPost, "/api/budgets", `{"category":"food","limit":5000}`)
+		w := doRequest(t, newRouter(fake), http.MethodPost, "/api/budgets", `{"category":"food","limit":5000}`)
 
 		if w.Code != http.StatusCreated {
 			t.Errorf("expected status 201, got %d", w.Code)
@@ -123,7 +127,7 @@ func TestBudgetHandlers(t *testing.T) {
 
 	t.Run("get budgets", func(t *testing.T) {
 		fake := &fakeLedger{budgets: []client.Budget{{Category: "food", Limit: 500000}}}
-		w := doRequest(t, NewRouter(fake), http.MethodGet, "/api/budgets", "")
+		w := doRequest(t, newRouter(fake), http.MethodGet, "/api/budgets", "")
 
 		if w.Code != http.StatusOK {
 			t.Errorf("expected status 200, got %d", w.Code)
@@ -139,7 +143,7 @@ func TestBudgetHandlers(t *testing.T) {
 
 	t.Run("create budget bad request", func(t *testing.T) {
 		fake := &fakeLedger{}
-		w := doRequest(t, NewRouter(fake), http.MethodPost, "/api/budgets", `{"category":"","limit":-100}`)
+		w := doRequest(t, newRouter(fake), http.MethodPost, "/api/budgets", `{"category":"","limit":-100}`)
 
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("expected status 400, got %d", w.Code)
@@ -239,7 +243,7 @@ func TestTransactionHandlers(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			w := doRequest(t, NewRouter(tt.fake), http.MethodPost, "/api/transactions", tt.body)
+			w := doRequest(t, newRouter(tt.fake), http.MethodPost, "/api/transactions", tt.body)
 			if w.Code != tt.wantStatus {
 				t.Errorf("expected status %d, got %d", tt.wantStatus, w.Code)
 			}
@@ -250,7 +254,7 @@ func TestTransactionHandlers(t *testing.T) {
 	}
 
 	t.Run("generated id is returned", func(t *testing.T) {
-		w := doRequest(t, NewRouter(&fakeLedger{}), http.MethodPost, "/api/transactions",
+		w := doRequest(t, newRouter(&fakeLedger{}), http.MethodPost, "/api/transactions",
 			`{"amount":450,"category":"food","date":"2025-09-10"}`)
 
 		var resp TransactionResponse
@@ -267,7 +271,7 @@ func TestTransactionHandlers(t *testing.T) {
 
 	t.Run("get transactions", func(t *testing.T) {
 		fake := &fakeLedger{txs: []client.Transaction{{ID: 1, Amount: 45000, Category: "food", Date: "2025-09-10"}}}
-		w := doRequest(t, NewRouter(fake), http.MethodGet, "/api/transactions", "")
+		w := doRequest(t, newRouter(fake), http.MethodGet, "/api/transactions", "")
 
 		if w.Code != http.StatusOK {
 			t.Errorf("expected status 200, got %d", w.Code)
@@ -298,7 +302,7 @@ func TestReportSummaryHandler(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			w := doRequest(t, NewRouter(&fakeLedger{}), http.MethodGet, "/api/reports/summary"+tt.query, "")
+			w := doRequest(t, newRouter(&fakeLedger{}), http.MethodGet, "/api/reports/summary"+tt.query, "")
 			if w.Code != tt.wantStatus {
 				t.Errorf("expected status %d, got %d", tt.wantStatus, w.Code)
 			}
@@ -310,7 +314,7 @@ func TestReportSummaryHandler(t *testing.T) {
 }
 
 func TestReportSummaryFormat(t *testing.T) {
-	w := doRequest(t, NewRouter(&fakeLedger{}), http.MethodGet, "/api/reports/summary?from=2025-09-01&to=2025-09-30", "")
+	w := doRequest(t, newRouter(&fakeLedger{}), http.MethodGet, "/api/reports/summary?from=2025-09-01&to=2025-09-30", "")
 
 	want := `{"from":"2025-09-01","to":"2025-09-30","months":1,"categories":[` +
 		`{"category":"food","spent":450.50,"limit":1000.00,"percent":45.05},` +
@@ -338,7 +342,7 @@ func TestRouteErrors(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			w := doRequest(t, NewRouter(&fakeLedger{}), tt.method, tt.path, "")
+			w := doRequest(t, newRouter(&fakeLedger{}), tt.method, tt.path, "")
 
 			if w.Code != tt.wantStatus {
 				t.Errorf("expected status %d, got %d", tt.wantStatus, w.Code)
@@ -355,7 +359,7 @@ func TestRouteErrors(t *testing.T) {
 }
 
 func TestInternalErrorIsHidden(t *testing.T) {
-	w := doRequest(t, NewRouter(&fakeLedger{addErr: status.Error(codes.Unavailable, "dial tcp ledger:9090: connection refused")}), http.MethodPost,
+	w := doRequest(t, newRouter(&fakeLedger{addErr: status.Error(codes.Unavailable, "dial tcp ledger:9090: connection refused")}), http.MethodPost,
 		"/api/transactions", `{"amount":450,"category":"food","date":"2025-09-10"}`)
 
 	if strings.Contains(w.Body.String(), "connection refused") {
@@ -367,7 +371,7 @@ func TestListErrors(t *testing.T) {
 	fake := &fakeLedger{listErr: errors.New("unexpected")}
 	for _, path := range []string{"/api/transactions", "/api/budgets", "/api/reports/summary?from=2025-09-01&to=2025-09-30"} {
 		t.Run(path, func(t *testing.T) {
-			w := doRequest(t, NewRouter(fake), http.MethodGet, path, "")
+			w := doRequest(t, newRouter(fake), http.MethodGet, path, "")
 			if w.Code != http.StatusInternalServerError {
 				t.Errorf("expected status 500, got %d", w.Code)
 			}
@@ -378,7 +382,7 @@ func TestListErrors(t *testing.T) {
 
 func TestBodyTooLarge(t *testing.T) {
 	body := `{"category":"food","limit":100,"x":"` + strings.Repeat("a", maxBodySize) + `"}`
-	w := doRequest(t, NewRouter(&fakeLedger{}), http.MethodPost, "/api/budgets", body)
+	w := doRequest(t, newRouter(&fakeLedger{}), http.MethodPost, "/api/budgets", body)
 
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("expected status 400, got %d", w.Code)
@@ -388,7 +392,7 @@ func TestBodyTooLarge(t *testing.T) {
 
 func TestExportTransactions(t *testing.T) {
 	fake := &fakeLedger{}
-	w := doRequest(t, NewRouter(fake), http.MethodGet, "/api/transactions/export.csv?from=2025-09-01&to=2025-09-30", "")
+	w := doRequest(t, newRouter(fake), http.MethodGet, "/api/transactions/export.csv?from=2025-09-01&to=2025-09-30", "")
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d", w.Code)
@@ -423,7 +427,7 @@ func TestExportTransactionsErrors(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			w := doRequest(t, NewRouter(tt.fake), http.MethodGet, "/api/transactions/export.csv"+tt.query, "")
+			w := doRequest(t, newRouter(tt.fake), http.MethodGet, "/api/transactions/export.csv"+tt.query, "")
 			if w.Code != tt.wantStatus {
 				t.Errorf("expected status %d, got %d", tt.wantStatus, w.Code)
 			}
@@ -452,7 +456,7 @@ func TestListTransactionsFilters(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := &fakeLedger{}
-			w := doRequest(t, NewRouter(fake), http.MethodGet, "/api/transactions"+tt.query, "")
+			w := doRequest(t, newRouter(fake), http.MethodGet, "/api/transactions"+tt.query, "")
 
 			if w.Code != tt.wantStatus {
 				t.Fatalf("expected status %d, got %d", tt.wantStatus, w.Code)

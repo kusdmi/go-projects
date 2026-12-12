@@ -69,11 +69,14 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       LEDGER_GRPC_ADDR: ledger:9090
       LEDGER_TIMEOUT: ${LEDGER_TIMEOUT:-5s}
+      AUTH_GRPC_ADDR: auth:9091
+      AUTH_TIMEOUT: ${AUTH_TIMEOUT:-5s}
     ports:
       - "${GATEWAY_PORT:-8080}:8080"
-    # gRPC-клиент подключается лениво и сам переподключается, поэтому ждать готовности ledger не нужно.
+    # gRPC-клиенты подключаются лениво и сами переподключаются, поэтому ждать готовности ledger и auth не нужно.
     depends_on:
       - ledger
+      - auth
     restart: unless-stopped
 
 volumes:

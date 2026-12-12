@@ -1,4 +1,4 @@
-// Package handler — HTTP-хендлеры Gateway: разбирают и проверяют запрос, вызывают Ledger по gRPC
+// Package handler — HTTP-хендлеры Gateway: разбирают и проверяют запрос, вызывают Ledger и Auth по gRPC
 // и отдают ответ в JSON.
 package handler
 
@@ -22,6 +22,12 @@ type Ledger interface {
 	ExportTransactions(ctx context.Context, userID int64, from, to string) ([]byte, error)
 }
 
+// Auth — операции сервиса Auth, которые нужны HTTP-хендлерам.
+type Auth interface {
+	Register(ctx context.Context, email, password string) (client.User, error)
+	Login(ctx context.Context, email, password string) (string, error)
+}
+
 // Пока в Gateway нет авторизации, все запросы выполняются от одного пользователя.
 // Когда появится JWT, user_id будет браться из токена.
 const defaultUserID int64 = 1
@@ -34,10 +40,11 @@ const maxBodySize = 1 << 20
 
 type Handler struct {
 	ledger Ledger
+	auth   Auth
 }
 
-func NewHandler(l Ledger) *Handler {
-	return &Handler{ledger: l}
+func NewHandler(l Ledger, a Auth) *Handler {
+	return &Handler{ledger: l, auth: a}
 }
 
 func Ping(w http.ResponseWriter, r *http.Request) {

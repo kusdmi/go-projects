@@ -128,6 +128,32 @@ func newReportResponse(r client.Report) ReportResponse {
 	return res
 }
 
+// CredentialsRequest — тело регистрации и входа. Формат email и длину пароля проверяет Auth.
+type CredentialsRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+func (r CredentialsRequest) validate() error {
+	if strings.TrimSpace(r.Email) == "" {
+		return errors.New("email is required")
+	}
+	if r.Password == "" {
+		return errors.New("password is required")
+	}
+	return nil
+}
+
+type UserResponse struct {
+	ID        int64     `json:"id"`
+	Email     string    `json:"email"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type TokenResponse struct {
+	Token string `json:"token"`
+}
+
 func isDate(s string) bool {
 	_, err := time.Parse(time.DateOnly, s)
 	return err == nil
