@@ -95,7 +95,7 @@ curl 'http://localhost:8080/api/reports/summary?from=2025-09-01&to=2025-09-30'
 | `LOG_LEVEL` | `info` | уровень логов (`debug`, `info`, `warn`, `error`) |
 | `TEST_POSTGRES_DSN` | — | база для интеграционных тестов |
 
-Для compose дополнительно используются `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` и `GATEWAY_PORT`,
+Для compose дополнительно используются `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_TEST_DB` и `GATEWAY_PORT`,
 все они есть в `.env.example`.
 
 ## 5. Тесты
@@ -106,7 +106,10 @@ make test-integration   # то же + тесты репозиториев на p
 ```
 
 Интеграционные тесты берут базу только из `TEST_POSTGRES_DSN` и пропускаются, если переменная не задана.
-Они очищают таблицы, поэтому указывайте в ней postgres из compose (`localhost:5433`), а не рабочую базу.
+Они очищают таблицы, поэтому работают с отдельной базой `cashapp_test` в том же postgres из compose
+(`localhost:5433`). Её создаёт скрипт `scripts/postgres/create-test-db.sh` при первом запуске postgres
+(на пустом volume; если volume уже был, пересоздайте его: `docker compose down -v`).
+Имя базы обязано заканчиваться на `_test`, иначе тесты завершатся ошибкой, не трогая данные.
 `make test-integration` читает `TEST_POSTGRES_DSN` из `.env`.
 
 Покрытие по функциям: `go tool cover -func=cover.out`, в браузере: `go tool cover -html=cover.out`.

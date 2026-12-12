@@ -4,20 +4,30 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/url"
 	"os"
+	"strings"
 	"testing"
 
 	"example.com/finance/ledger/internal/domain"
 )
 
 // openTestDB подключается к базе из TEST_POSTGRES_DSN, применяет миграции и очищает таблицы.
-// Без переменной тест пропускается, чтобы случайно не задеть чужую базу.
+// Без переменной тест пропускается, а база без суффикса _test не принимается,
+// чтобы случайно не очистить рабочую базу.
 func openTestDB(t *testing.T) *sql.DB {
 	t.Helper()
 
 	dsn := os.Getenv("TEST_POSTGRES_DSN")
 	if dsn == "" {
 		t.Skip("TEST_POSTGRES_DSN is not set")
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatalf("parse TEST_POSTGRES_DSN: %v", err)
+	}
+	if name := strings.TrimPrefix(u.Path, "/"); !strings.HasSuffix(name, "_test") {
+		t.Fatalf("TEST_POSTGRES_DSN must point to a database ending with _test, got %q", name)
 	}
 
 	db, err := Open(context.Background(), dsn)
