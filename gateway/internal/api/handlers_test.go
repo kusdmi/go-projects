@@ -2,7 +2,10 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,43 +14,71 @@ import (
 	"example.com/finance/ledger"
 )
 
-func TestBudgetAndTransactionFlow(t *testing.T) {
-	router := NewRouter()
+type fakeLedger struct {
+	budgets []ledger.Budget
+	txs     []ledger.Transaction
+	addErr  error
+	listErr error
+}
 
-	// --- Тесты для бюджетов ---
+func (f *fakeLedger) AddTransaction(_ context.Context, tx *ledger.Transaction) error {
+	if f.addErr != nil {
+		return f.addErr
+	}
+	tx.ID = len(f.txs) + 1
+	f.txs = append(f.txs, *tx)
+	return nil
+}
+
+func (f *fakeLedger) ListTransactions(context.Context) ([]ledger.Transaction, error) {
+	return f.txs, f.listErr
+}
+
+func (f *fakeLedger) SetBudget(_ context.Context, b ledger.Budget) error {
+	f.budgets = append(f.budgets, b)
+	return nil
+}
+
+func (f *fakeLedger) ListBudgets(context.Context) ([]ledger.Budget, error) {
+	return f.budgets, f.listErr
+}
+
+func (f *fakeLedger) GetReportSummary(context.Context, string, string) (map[string]float64, error) {
+	return map[string]float64{"food": 450}, nil
+}
+
+func doRequest(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	return w
+}
+
+func TestBudgetHandlers(t *testing.T) {
 	t.Run("create budget", func(t *testing.T) {
-		_ = ledger.Reset()
-
-		body := `{"category":"food","limit":5000}`
-		req := httptest.NewRequest(http.MethodPost, "/api/budgets", bytes.NewBufferString(body))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-
-		router.ServeHTTP(w, req)
+		fake := &fakeLedger{}
+		w := doRequest(t, NewRouter(fake), http.MethodPost, "/api/budgets", `{"category":"food","limit":5000}`)
 
 		if w.Code != http.StatusCreated {
 			t.Errorf("expected status 201, got %d", w.Code)
 		}
-
-		contentType := w.Header().Get("Content-Type")
-		if !strings.Contains(contentType, "application/json") {
-			t.Errorf("expected application/json, got %s", contentType)
+		if ct := w.Header().Get("Content-Type"); !strings.Contains(ct, "application/json") {
+			t.Errorf("expected application/json, got %s", ct)
+		}
+		if len(fake.budgets) != 1 {
+			t.Errorf("expected budget to be saved, got %d", len(fake.budgets))
 		}
 	})
 
 	t.Run("get budgets", func(t *testing.T) {
-		_ = ledger.Reset()
-		_ = ledger.SetBudget(ledger.Budget{Category: "food", Limit: 5000})
-
-		req := httptest.NewRequest(http.MethodGet, "/api/budgets", nil)
-		w := httptest.NewRecorder()
-
-		router.ServeHTTP(w, req)
+		fake := &fakeLedger{budgets: []ledger.Budget{{Category: "food", Limit: 5000}}}
+		w := doRequest(t, NewRouter(fake), http.MethodGet, "/api/budgets", "")
 
 		if w.Code != http.StatusOK {
 			t.Errorf("expected status 200, got %d", w.Code)
 		}
-
 		var resp []BudgetResponse
 		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
 			t.Fatalf("failed to decode response: %v", err)
@@ -58,35 +89,69 @@ func TestBudgetAndTransactionFlow(t *testing.T) {
 	})
 
 	t.Run("create budget bad request", func(t *testing.T) {
-		_ = ledger.Reset()
-
-		body := `{"category":"","limit":-100}`
-		req := httptest.NewRequest(http.MethodPost, "/api/budgets", bytes.NewBufferString(body))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-
-		router.ServeHTTP(w, req)
+		fake := &fakeLedger{}
+		w := doRequest(t, NewRouter(fake), http.MethodPost, "/api/budgets", `{"category":"","limit":-100}`)
 
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("expected status 400, got %d", w.Code)
 		}
-	})
-
-	// --- Тесты для транзакций ---
-	t.Run("create valid transaction", func(t *testing.T) {
-		_ = ledger.Reset()
-		_ = ledger.SetBudget(ledger.Budget{Category: "food", Limit: 5000})
-
-		body := `{"amount":450,"category":"food","description":"lunch","date":"2025-09-10"}`
-		req := httptest.NewRequest(http.MethodPost, "/api/transactions", bytes.NewBufferString(body))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-
-		router.ServeHTTP(w, req)
-
-		if w.Code != http.StatusCreated {
-			t.Errorf("expected status 201, got %d", w.Code)
+		if len(fake.budgets) != 0 {
+			t.Error("invalid budget must not be saved")
 		}
+	})
+}
+
+func TestTransactionHandlers(t *testing.T) {
+	tests := []struct {
+		name       string
+		fake       *fakeLedger
+		body       string
+		wantStatus int
+	}{
+		{
+			name:       "create valid transaction",
+			fake:       &fakeLedger{},
+			body:       `{"amount":450,"category":"food","description":"lunch","date":"2025-09-10"}`,
+			wantStatus: http.StatusCreated,
+		},
+		{
+			name:       "budget exceeded",
+			fake:       &fakeLedger{addErr: fmt.Errorf("%w for category %q", ledger.ErrBudgetExceeded, "food")},
+			body:       `{"amount":5000,"category":"food","description":"shopping","date":"2025-09-11"}`,
+			wantStatus: http.StatusConflict,
+		},
+		{
+			name:       "bad json",
+			fake:       &fakeLedger{},
+			body:       `{"amount": -50, "category": "food"`,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "negative amount",
+			fake:       &fakeLedger{},
+			body:       `{"amount":-50,"category":"food","date":"2025-09-10"}`,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "ledger failure",
+			fake:       &fakeLedger{addErr: errors.New("db is down")},
+			body:       `{"amount":450,"category":"food","date":"2025-09-10"}`,
+			wantStatus: http.StatusInternalServerError,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := doRequest(t, NewRouter(tt.fake), http.MethodPost, "/api/transactions", tt.body)
+			if w.Code != tt.wantStatus {
+				t.Errorf("expected status %d, got %d", tt.wantStatus, w.Code)
+			}
+		})
+	}
+
+	t.Run("generated id is returned", func(t *testing.T) {
+		w := doRequest(t, NewRouter(&fakeLedger{}), http.MethodPost, "/api/transactions",
+			`{"amount":450,"category":"food","date":"2025-09-10"}`)
 
 		var resp TransactionResponse
 		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
@@ -98,19 +163,12 @@ func TestBudgetAndTransactionFlow(t *testing.T) {
 	})
 
 	t.Run("get transactions", func(t *testing.T) {
-		_ = ledger.Reset()
-		tx := ledger.Transaction{Amount: 450, Category: "food", Date: "2025-09-10"}
-		_ = ledger.AddTransaction(&tx)
-
-		req := httptest.NewRequest(http.MethodGet, "/api/transactions", nil)
-		w := httptest.NewRecorder()
-
-		router.ServeHTTP(w, req)
+		fake := &fakeLedger{txs: []ledger.Transaction{{ID: 1, Amount: 450, Category: "food", Date: "2025-09-10"}}}
+		w := doRequest(t, NewRouter(fake), http.MethodGet, "/api/transactions", "")
 
 		if w.Code != http.StatusOK {
 			t.Errorf("expected status 200, got %d", w.Code)
 		}
-
 		var resp []TransactionResponse
 		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
 			t.Fatalf("failed to decode response: %v", err)
@@ -119,37 +177,25 @@ func TestBudgetAndTransactionFlow(t *testing.T) {
 			t.Errorf("unexpected response body: %+v", resp)
 		}
 	})
+}
 
-	t.Run("budget exceeded", func(t *testing.T) {
-		_ = ledger.Reset()
-		_ = ledger.SetBudget(ledger.Budget{Category: "food", Limit: 5000})
-		tx := ledger.Transaction{Amount: 450, Category: "food", Date: "2025-09-10"}
-		_ = ledger.AddTransaction(&tx)
+func TestReportSummaryHandler(t *testing.T) {
+	tests := []struct {
+		name       string
+		query      string
+		wantStatus int
+	}{
+		{"both dates", "?from=2025-09-01&to=2025-09-30", http.StatusOK},
+		{"missing to", "?from=2025-09-01", http.StatusBadRequest},
+		{"no params", "", http.StatusBadRequest},
+	}
 
-		body := `{"amount":5000,"category":"food","description":"shopping","date":"2025-09-11"}`
-		req := httptest.NewRequest(http.MethodPost, "/api/transactions", bytes.NewBufferString(body))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-
-		router.ServeHTTP(w, req)
-
-		if w.Code != http.StatusConflict {
-			t.Errorf("expected status 409, got %d", w.Code)
-		}
-	})
-
-	t.Run("bad json", func(t *testing.T) {
-		_ = ledger.Reset()
-
-		body := `{"amount": -50, "category": "food"`
-		req := httptest.NewRequest(http.MethodPost, "/api/transactions", bytes.NewBufferString(body))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-
-		router.ServeHTTP(w, req)
-
-		if w.Code != http.StatusBadRequest {
-			t.Errorf("expected status 400, got %d", w.Code)
-		}
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := doRequest(t, NewRouter(&fakeLedger{}), http.MethodGet, "/api/reports/summary"+tt.query, "")
+			if w.Code != tt.wantStatus {
+				t.Errorf("expected status %d, got %d", tt.wantStatus, w.Code)
+			}
+		})
+	}
 }

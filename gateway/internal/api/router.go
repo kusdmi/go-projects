@@ -2,14 +2,15 @@ package api
 
 import "net/http"
 
-func NewRouter() http.Handler {
+func NewRouter(l Ledger) http.Handler {
+	h := NewHandler(l)
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("POST /api/transactions", CreateTransactionHandler)
-	mux.HandleFunc("GET /api/transactions", ListTransactionsHandler)
-	mux.HandleFunc("POST /api/budgets", CreateBudgetHandler)
-	mux.HandleFunc("GET /api/budgets", ListBudgetsHandler)
-	mux.HandleFunc("GET /api/reports/summary", GetReportSummaryHandler)
+	mux.HandleFunc("POST /api/transactions", h.CreateTransaction)
+	mux.HandleFunc("GET /api/transactions", h.ListTransactions)
+	mux.HandleFunc("POST /api/budgets", h.CreateBudget)
+	mux.HandleFunc("GET /api/budgets", h.ListBudgets)
+	mux.HandleFunc("GET /api/reports/summary", h.GetReportSummary)
 
 	return LoggingMiddleware(mux)
 }

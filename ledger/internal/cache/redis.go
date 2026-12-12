@@ -2,46 +2,56 @@ package cache
 
 import (
 	"context"
-	"log"
-	"os"
-	"strconv"
+	"errors"
+	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 )
 
-var Client *redis.Client
-
-func Connect() error {
-	addr := getEnv("REDIS_ADDR", "localhost:6379")
-	dbStr := getEnv("REDIS_DB", "0")
-	password := os.Getenv("REDIS_PASSWORD")
-
-	db, err := strconv.Atoi(dbStr)
-	if err != nil {
-		return err
-	}
-
-	Client = redis.NewClient(&redis.Options{
+func Connect(ctx context.Context, addr, password string, db int) (*redis.Client, error) {
+	client := redis.NewClient(&redis.Options{
 		Addr:     addr,
 		Password: password,
 		DB:       db,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	if err := Client.Ping(ctx).Err(); err != nil {
-		return err
+	if err := client.Ping(ctx).Err(); err != nil {
+		client.Close()
+		return nil, fmt.Errorf("ping redis: %w", err)
 	}
 
-	log.Println("Connected to Redis successfully")
-	return nil
+	slog.Info("redis connected", "addr", addr, "db", db)
+	return client, nil
 }
 
-func getEnv(key, fallback string) string {
-	if value, ok := os.LookupEnv(key); ok {
-		return value
+type Redis struct {
+	client *redis.Client
+}
+
+func New(client *redis.Client) *Redis {
+	return &Redis{client: client}
+}
+
+// Get возвращает ok=false, если ключа нет.
+func (r *Redis) Get(ctx context.Context, key string) ([]byte, bool, error) {
+	val, err := r.client.Get(ctx, key).Bytes()
+	if errors.Is(err, redis.Nil) {
+		return nil, false, nil
 	}
-	return fallback
+	if err != nil {
+		return nil, false, fmt.Errorf("redis get %s: %w", key, err)
+	}
+	return val, true, nil
+}
+
+func (r *Redis) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
+	if err := r.client.Set(ctx, key, value, ttl).Err(); err != nil {
+		return fmt.Errorf("redis set %s: %w", key, err)
+	}
+	return nil
 }

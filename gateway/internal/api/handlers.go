@@ -1,12 +1,30 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
-	"strings"
 
 	"example.com/finance/ledger"
 )
+
+// Ledger — операции сервиса Ledger, которые нужны HTTP-хендлерам.
+type Ledger interface {
+	AddTransaction(ctx context.Context, tx *ledger.Transaction) error
+	ListTransactions(ctx context.Context) ([]ledger.Transaction, error)
+	SetBudget(ctx context.Context, b ledger.Budget) error
+	ListBudgets(ctx context.Context) ([]ledger.Budget, error)
+	GetReportSummary(ctx context.Context, from, to string) (map[string]float64, error)
+}
+
+type Handler struct {
+	ledger Ledger
+}
+
+func NewHandler(l Ledger) *Handler {
+	return &Handler{ledger: l}
+}
 
 func writeJSON(w http.ResponseWriter, status int, v interface{}) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -20,7 +38,7 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
-func CreateTransactionHandler(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 	var req CreateTransactionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
@@ -34,9 +52,8 @@ func CreateTransactionHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Передаем указатель &tx, чтобы Ledger сохранил в него ID из базы данных (RETURNING id)
-	if err := ledger.AddTransaction(&tx); err != nil {
-		if strings.Contains(err.Error(), "budget exceeded") {
+	if err := h.ledger.AddTransaction(r.Context(), &tx); err != nil {
+		if errors.Is(err, ledger.ErrBudgetExceeded) {
 			writeError(w, http.StatusConflict, "budget exceeded")
 			return
 		}
@@ -44,13 +61,11 @@ func CreateTransactionHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Теперь tx содержит сгенерированный ID, возвращаем его клиенту
 	writeJSON(w, http.StatusCreated, FromDomainTransaction(tx))
 }
 
-func ListTransactionsHandler(w http.ResponseWriter, r *http.Request) {
-	// Теперь ListTransactions возвращает ошибку
-	txs, err := ledger.ListTransactions()
+func (h *Handler) ListTransactions(w http.ResponseWriter, r *http.Request) {
+	txs, err := h.ledger.ListTransactions(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list transactions")
 		return
@@ -63,7 +78,7 @@ func ListTransactionsHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-func CreateBudgetHandler(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) CreateBudget(w http.ResponseWriter, r *http.Request) {
 	var req CreateBudgetRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
@@ -76,17 +91,16 @@ func CreateBudgetHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := ledger.SetBudget(b); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if err := h.ledger.SetBudget(r.Context(), b); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
 	}
 
 	writeJSON(w, http.StatusCreated, FromDomainBudget(b))
 }
 
-func ListBudgetsHandler(w http.ResponseWriter, r *http.Request) {
-	// Теперь ListBudgets возвращает ошибку
-	bs, err := ledger.ListBudgets()
+func (h *Handler) ListBudgets(w http.ResponseWriter, r *http.Request) {
+	bs, err := h.ledger.ListBudgets(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list budgets")
 		return
@@ -99,7 +113,7 @@ func ListBudgetsHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-func GetReportSummaryHandler(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) GetReportSummary(w http.ResponseWriter, r *http.Request) {
 	from := r.URL.Query().Get("from")
 	to := r.URL.Query().Get("to")
 	if from == "" || to == "" {
@@ -107,7 +121,7 @@ func GetReportSummaryHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	summary, err := ledger.GetReportSummary(r.Context(), from, to)
+	summary, err := h.ledger.GetReportSummary(r.Context(), from, to)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to get report summary")
 		return

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 
@@ -9,12 +10,13 @@ import (
 )
 
 func main() {
-	// Инициализация БД и Redis
-	if err := ledger.Init(); err != nil {
+	l, err := ledger.New(context.Background())
+	if err != nil {
 		log.Fatalf("Failed to initialize Ledger dependencies: %v", err)
 	}
+	defer l.Close()
 
-	handler := api.NewRouter()
+	handler := api.NewRouter(l)
 
 	addr := ":8080"
 	log.Printf("Gateway service started on %s", addr)

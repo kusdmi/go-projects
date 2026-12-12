@@ -1,0 +1,42 @@
+package usecase
+
+import (
+	"context"
+	"time"
+
+	"example.com/finance/ledger/internal/domain"
+)
+
+type BudgetRepository interface {
+	Set(ctx context.Context, b domain.Budget) error
+	Get(ctx context.Context, category string) (domain.Budget, error)
+	List(ctx context.Context) ([]domain.Budget, error)
+}
+
+type TransactionRepository interface {
+	Add(ctx context.Context, tx *domain.Transaction) error
+	List(ctx context.Context) ([]domain.Transaction, error)
+	CategorySpent(ctx context.Context, category string) (float64, error)
+	SummaryByCategory(ctx context.Context, from, to string) (map[string]float64, error)
+}
+
+type ReportCache interface {
+	Get(ctx context.Context, key string) ([]byte, bool, error)
+	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
+}
+
+type Service struct {
+	budgets      BudgetRepository
+	transactions TransactionRepository
+	reportCache  ReportCache
+	reportTTL    time.Duration
+}
+
+func New(budgets BudgetRepository, transactions TransactionRepository, reportCache ReportCache, reportTTL time.Duration) *Service {
+	return &Service{
+		budgets:      budgets,
+		transactions: transactions,
+		reportCache:  reportCache,
+		reportTTL:    reportTTL,
+	}
+}

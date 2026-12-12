@@ -7,4 +7,7 @@ type (
 	Transaction = domain.Transaction
 )
 
-var ErrBudgetNotFound = domain.ErrBudgetNotFound
+var (
+	ErrBudgetNotFound = domain.ErrBudgetNotFound
+	ErrBudgetExceeded = domain.ErrBudgetExceeded
+)

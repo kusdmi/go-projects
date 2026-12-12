@@ -1,0 +1,110 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"testing"
+
+	"example.com/finance/ledger/internal/domain"
+)
+
+// openTestDB подключается к базе из TEST_POSTGRES_DSN и очищает таблицы.
+// Без переменной тест пропускается, чтобы случайно не задеть чужую базу.
+func openTestDB(t *testing.T) *sql.DB {
+	t.Helper()
+
+	dsn := os.Getenv("TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("TEST_POSTGRES_DSN is not set")
+	}
+
+	db, err := Open(context.Background(), dsn)
+	if err != nil {
+		t.Fatalf("open test db: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+
+	if _, err := db.Exec("TRUNCATE TABLE expenses, budgets RESTART IDENTITY CASCADE"); err != nil {
+		t.Fatalf("truncate tables: %v", err)
+	}
+	return db
+}
+
+func TestBudgetRepository(t *testing.T) {
+	db := openTestDB(t)
+	repo := NewBudgetRepository(db)
+	ctx := context.Background()
+
+	if _, err := repo.Get(ctx, "food"); !errors.Is(err, domain.ErrBudgetNotFound) {
+		t.Fatalf("expected ErrBudgetNotFound, got %v", err)
+	}
+
+	if err := repo.Set(ctx, domain.Budget{Category: "food", Limit: 5000}); err != nil {
+		t.Fatalf("set budget: %v", err)
+	}
+	if err := repo.Set(ctx, domain.Budget{Category: "food", Limit: 7000}); err != nil {
+		t.Fatalf("upsert budget: %v", err)
+	}
+
+	b, err := repo.Get(ctx, "food")
+	if err != nil {
+		t.Fatalf("get budget: %v", err)
+	}
+	if b.Limit != 7000 {
+		t.Errorf("expected limit 7000 after upsert, got %.2f", b.Limit)
+	}
+
+	budgets, err := repo.List(ctx)
+	if err != nil {
+		t.Fatalf("list budgets: %v", err)
+	}
+	if len(budgets) != 1 {
+		t.Errorf("expected 1 budget, got %d", len(budgets))
+	}
+}
+
+func TestTransactionRepository(t *testing.T) {
+	db := openTestDB(t)
+	repo := NewTransactionRepository(db)
+	ctx := context.Background()
+
+	txs := []domain.Transaction{
+		{Amount: 1500, Category: "food", Description: "lunch", Date: "2025-09-10"},
+		{Amount: 500, Category: "food", Date: "2025-09-20"},
+		{Amount: 300, Category: "taxi", Date: "2025-10-01"},
+	}
+	for i := range txs {
+		if err := repo.Add(ctx, &txs[i]); err != nil {
+			t.Fatalf("add transaction: %v", err)
+		}
+		if txs[i].ID == 0 {
+			t.Errorf("expected generated ID for transaction %d", i)
+		}
+	}
+
+	list, err := repo.List(ctx)
+	if err != nil {
+		t.Fatalf("list transactions: %v", err)
+	}
+	if len(list) != len(txs) {
+		t.Errorf("expected %d transactions, got %d", len(txs), len(list))
+	}
+
+	spent, err := repo.CategorySpent(ctx, "food")
+	if err != nil {
+		t.Fatalf("category spent: %v", err)
+	}
+	if spent != 2000 {
+		t.Errorf("expected food spent 2000, got %.2f", spent)
+	}
+
+	summary, err := repo.SummaryByCategory(ctx, "2025-09-01", "2025-09-30")
+	if err != nil {
+		t.Fatalf("summary: %v", err)
+	}
+	if len(summary) != 1 || summary["food"] != 2000 {
+		t.Errorf("unexpected summary: %v", summary)
+	}
+}
