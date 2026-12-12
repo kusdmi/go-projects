@@ -1,6 +1,9 @@
 package domain
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func TestTransactionValidate(t *testing.T) {
 	t.Parallel()
@@ -28,6 +31,10 @@ func TestTransactionValidate(t *testing.T) {
 			err := tt.tx.Validate()
 			if (err != nil) != tt.wantErr {
 				t.Errorf("Transaction.Validate() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			var ve *ValidationError
+			if err != nil && !errors.As(err, &ve) {
+				t.Errorf("expected *ValidationError, got %T", err)
 			}
 		})
 	}

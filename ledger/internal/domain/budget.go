@@ -1,10 +1,6 @@
 package domain
 
-import (
-	"errors"
-	"fmt"
-	"strings"
-)
+import "strings"
 
 // Budget — месячный лимит трат по категории. Limit хранится в копейках.
 type Budget struct {
@@ -18,19 +14,13 @@ func (b Budget) Validate() error {
 		return ErrUserRequired
 	}
 	if strings.TrimSpace(b.Category) == "" {
-		return errors.New("budget category cannot be empty")
+		return invalid("budget category cannot be empty")
 	}
 	if b.Limit <= 0 {
-		return fmt.Errorf("budget limit must be positive, got %s", FormatAmount(b.Limit))
+		return invalid("budget limit must be positive, got %s", FormatAmount(b.Limit))
 	}
 	if b.Limit > MaxAmount {
-		return errors.New("budget limit is too large")
+		return invalid("budget limit is too large")
 	}
 	return nil
 }
-
-var (
-	ErrUserRequired   = errors.New("user id is required")
-	ErrBudgetNotFound = errors.New("budget not found")
-	ErrBudgetExceeded = errors.New("budget exceeded")
-)

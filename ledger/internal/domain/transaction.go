@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"errors"
 	"strings"
 	"time"
 )
@@ -22,16 +21,16 @@ func (t Transaction) Validate() error {
 		return ErrUserRequired
 	}
 	if t.Amount <= 0 {
-		return errors.New("transaction amount must be positive")
+		return invalid("transaction amount must be positive")
 	}
 	if t.Amount > MaxAmount {
-		return errors.New("transaction amount is too large")
+		return invalid("transaction amount is too large")
 	}
 	if strings.TrimSpace(t.Category) == "" {
-		return errors.New("transaction category cannot be empty")
+		return invalid("transaction category cannot be empty")
 	}
 	if _, err := time.Parse(time.DateOnly, t.Date); err != nil {
-		return errors.New("transaction date must be in YYYY-MM-DD format")
+		return invalid("transaction date must be in YYYY-MM-DD format")
 	}
 	return nil
 }

@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -10,7 +9,7 @@ import (
 // MaxAmount — наибольшая сумма в копейках, которая помещается в NUMERIC(14,2).
 const MaxAmount int64 = 99_999_999_999_999
 
-var ErrInvalidAmount = errors.New("invalid amount")
+var ErrInvalidAmount = invalid("invalid amount")
 
 // ParseAmount переводит сумму вида "1250.50" в копейки.
 // После точки допускается не больше двух знаков, экспонента не поддерживается.
