@@ -24,6 +24,9 @@ func (s *Service) GetBudget(ctx context.Context, userID int64, category string) 
 }
 
 func (s *Service) ListBudgets(ctx context.Context, userID int64) ([]domain.Budget, error) {
+	if userID <= 0 {
+		return nil, domain.ErrUserRequired
+	}
 	budgets, err := s.budgets.List(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list budgets: %w", err)

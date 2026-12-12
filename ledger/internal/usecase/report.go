@@ -5,10 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+
+	"example.com/finance/ledger/internal/domain"
 )
 
 // GetReportSummary возвращает траты пользователя по категориям за период в копейках, результат кешируется.
 func (s *Service) GetReportSummary(ctx context.Context, userID int64, from, to string) (map[string]int64, error) {
+	if userID <= 0 {
+		return nil, domain.ErrUserRequired
+	}
 	key := fmt.Sprintf("report:summary:%d:%s:%s", userID, from, to)
 
 	if summary, ok := s.cachedSummary(ctx, key); ok {

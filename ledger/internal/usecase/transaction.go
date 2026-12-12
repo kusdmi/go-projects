@@ -39,6 +39,9 @@ func (s *Service) AddTransaction(ctx context.Context, tx *domain.Transaction) er
 }
 
 func (s *Service) ListTransactions(ctx context.Context, userID int64) ([]domain.Transaction, error) {
+	if userID <= 0 {
+		return nil, domain.ErrUserRequired
+	}
 	txs, err := s.transactions.List(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list transactions: %w", err)
