@@ -53,6 +53,20 @@ type Report struct {
 	Total      int64
 }
 
+// ImportResult — итог импорта CSV: сколько строк с данными в файле, сколько сохранено и ошибки по строкам.
+type ImportResult struct {
+	Total    int
+	Imported int
+	Failed   int
+	Errors   []ImportError
+}
+
+// ImportError — несохранённая строка CSV. Line считается с 1, заголовок — строка 1.
+type ImportError struct {
+	Line    int
+	Message string
+}
+
 // Ledger вызывает LedgerService. Ошибки возвращаются без обёртки,
 // чтобы gRPC-статус дошёл до httperr как есть.
 type Ledger struct {
@@ -163,6 +177,25 @@ func (l *Ledger) ExportTransactions(ctx context.Context, userID int64, from, to 
 		return nil, err
 	}
 	return resp.GetCsv(), nil
+}
+
+// ImportTransactions передаёт CSV в Ledger. Ошибки отдельных строк приходят в ImportResult.
+func (l *Ledger) ImportTransactions(ctx context.Context, userID int64, data []byte) (ImportResult, error) {
+	resp, err := l.api.ImportTransactions(ctx, &ledgerv1.ImportTransactionsRequest{UserId: userID, Csv: data})
+	if err != nil {
+		return ImportResult{}, err
+	}
+
+	res := ImportResult{
+		Total:    int(resp.GetTotal()),
+		Imported: int(resp.GetImported()),
+		Failed:   int(resp.GetFailed()),
+		Errors:   make([]ImportError, 0, len(resp.GetErrors())),
+	}
+	for _, e := range resp.GetErrors() {
+		res.Errors = append(res.Errors, ImportError{Line: int(e.GetLine()), Message: e.GetError()})
+	}
+	return res, nil
 }
 
 func transactionFromProto(tx *ledgerv1.Transaction) Transaction {

@@ -21,6 +21,7 @@ type fakeServer struct {
 	ledgerv1.UnimplementedLedgerServiceServer
 	lastUserID int64
 	lastList   *ledgerv1.ListTransactionsRequest
+	lastCSV    []byte
 	delay      time.Duration
 }
 
@@ -69,6 +70,14 @@ func (s *fakeServer) ExportTransactions(_ context.Context, req *ledgerv1.ExportT
 }
 
 // newTestLedger поднимает fakeServer в памяти через bufconn и возвращает клиент к нему.
+func (s *fakeServer) ImportTransactions(_ context.Context, req *ledgerv1.ImportTransactionsRequest) (*ledgerv1.ImportTransactionsResponse, error) {
+	s.lastUserID = req.GetUserId()
+	s.lastCSV = req.GetCsv()
+	return &ledgerv1.ImportTransactionsResponse{Total: 2, Imported: 1, Failed: 1, Errors: []*ledgerv1.ImportError{
+		{Line: 3, Error: "invalid date"},
+	}}, nil
+}
+
 func newTestLedger(t *testing.T, srv ledgerv1.LedgerServiceServer) *Ledger {
 	t.Helper()
 
@@ -215,5 +224,23 @@ func TestListTransactions(t *testing.T) {
 	}
 	if len(txs) != 1 || txs[0].ID != 1 {
 		t.Errorf("unexpected transactions: %+v", txs)
+	}
+}
+
+func TestImportTransactions(t *testing.T) {
+	srv := &fakeServer{}
+	l := newTestLedger(t, srv)
+
+	data := []byte("date,amount,category,description\n")
+	res, err := l.ImportTransactions(context.Background(), 7, data)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if srv.lastUserID != 7 || string(srv.lastCSV) != string(data) {
+		t.Errorf("expected csv of user 7 to be sent, got user %d, csv %q", srv.lastUserID, srv.lastCSV)
+	}
+	want := ImportResult{Total: 2, Imported: 1, Failed: 1, Errors: []ImportError{{Line: 3, Message: "invalid date"}}}
+	if !reflect.DeepEqual(res, want) {
+		t.Errorf("got %+v, want %+v", res, want)
 	}
 }

@@ -20,12 +20,13 @@ import (
 )
 
 type fakeLedger struct {
-	budgets []client.Budget
-	txs     []client.Transaction
-	userIDs []int64
-	filter  client.TransactionFilter
-	addErr  error
-	listErr error
+	budgets  []client.Budget
+	txs      []client.Transaction
+	userIDs  []int64
+	filter   client.TransactionFilter
+	addErr   error
+	listErr  error
+	imported []byte
 }
 
 func (f *fakeLedger) CreateTransaction(_ context.Context, userID int64, tx client.Transaction) (client.Transaction, error) {
@@ -69,6 +70,15 @@ func (f *fakeLedger) ExportTransactions(_ context.Context, userID int64, from, t
 	}
 	f.userIDs = append(f.userIDs, userID)
 	return []byte("date,amount,category,description\n2025-09-10,450.50,food,lunch\n"), nil
+}
+
+func (f *fakeLedger) ImportTransactions(_ context.Context, userID int64, data []byte) (client.ImportResult, error) {
+	if f.addErr != nil {
+		return client.ImportResult{}, f.addErr
+	}
+	f.userIDs = append(f.userIDs, userID)
+	f.imported = data
+	return client.ImportResult{Total: 3, Imported: 2, Failed: 1, Errors: []client.ImportError{{Line: 3, Message: "invalid date"}}}, nil
 }
 
 var testSecret = []byte("test-secret-test-secret-test-secret")
@@ -504,6 +514,7 @@ func TestProtectedRoutes(t *testing.T) {
 		{http.MethodPost, "/api/transactions", `{"amount":450,"category":"food","date":"2025-09-10"}`},
 		{http.MethodGet, "/api/transactions", ""},
 		{http.MethodGet, "/api/transactions/export.csv?from=2025-09-01&to=2025-09-30", ""},
+		{http.MethodPost, "/api/transactions/import", ""},
 		{http.MethodPost, "/api/budgets", `{"category":"food","limit":5000}`},
 		{http.MethodGet, "/api/budgets", ""},
 		{http.MethodGet, "/api/reports/summary?from=2025-09-01&to=2025-09-30", ""},

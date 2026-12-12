@@ -128,6 +128,32 @@ func newReportResponse(r client.Report) ReportResponse {
 	return res
 }
 
+// ImportResponse — отчёт об импорте CSV. errors — строки, которые не сохранены, всегда массив.
+type ImportResponse struct {
+	Total    int                   `json:"total"`
+	Imported int                   `json:"imported"`
+	Failed   int                   `json:"failed"`
+	Errors   []ImportErrorResponse `json:"errors"`
+}
+
+type ImportErrorResponse struct {
+	Line  int    `json:"line"`
+	Error string `json:"error"`
+}
+
+func newImportResponse(r client.ImportResult) ImportResponse {
+	res := ImportResponse{
+		Total:    r.Total,
+		Imported: r.Imported,
+		Failed:   r.Failed,
+		Errors:   make([]ImportErrorResponse, 0, len(r.Errors)),
+	}
+	for _, e := range r.Errors {
+		res.Errors = append(res.Errors, ImportErrorResponse{Line: e.Line, Error: e.Message})
+	}
+	return res
+}
+
 // CredentialsRequest — тело регистрации и входа. Формат email и длину пароля проверяет Auth.
 type CredentialsRequest struct {
 	Email    string `json:"email"`

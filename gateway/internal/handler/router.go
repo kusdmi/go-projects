@@ -26,6 +26,7 @@ func NewRouter(l Ledger, a Auth, jwtSecret []byte) http.Handler {
 	protected("POST /api/transactions", h.CreateTransaction)
 	protected("GET /api/transactions", h.ListTransactions)
 	protected("GET /api/transactions/export.csv", h.ExportTransactions)
+	protected("POST /api/transactions/import", h.ImportTransactions)
 	protected("POST /api/budgets", h.CreateBudget)
 	protected("GET /api/budgets", h.ListBudgets)
 	protected("GET /api/reports/summary", h.GetReportSummary)

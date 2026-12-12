@@ -21,6 +21,7 @@ type Ledger interface {
 	ListBudgets(ctx context.Context, userID int64) ([]client.Budget, error)
 	GetReportSummary(ctx context.Context, userID int64, from, to string) (client.Report, error)
 	ExportTransactions(ctx context.Context, userID int64, from, to string) ([]byte, error)
+	ImportTransactions(ctx context.Context, userID int64, data []byte) (client.ImportResult, error)
 }
 
 // Auth — операции сервиса Auth, которые нужны HTTP-хендлерам.
