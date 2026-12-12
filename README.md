@@ -3,7 +3,8 @@
 Учебный репозиторий с сервисами на Go:
 
 - **gateway** — HTTP-шлюз, принимает запросы от клиентов, проверяет JWT и формат данных и вызывает Ledger и Auth по gRPC.
-- **ledger** — отдельный процесс, gRPC-сервер с бизнес-логикой: хранит данные в PostgreSQL, кэширует отчёты в Redis.
+- **ledger** — отдельный процесс, gRPC-сервер с бизнес-логикой: хранит данные в PostgreSQL, кеширует отчёты и список бюджетов
+  в Redis (подробно в разделе [7. Redis](#7-redis-кеширование-в-ledger)).
 - **auth** — отдельный процесс, gRPC-сервер регистрации и входа: хранит пользователей в PostgreSQL, выдаёт JWT.
 - **api** — общий модуль с protobuf-описанием сервисов Ledger и Auth и сгенерированным Go-кодом, его импортируют все сервисы.
 
@@ -301,3 +302,244 @@ make proto
 
 `buf` и плагины `protoc-gen-go`, `protoc-gen-go-grpc` запускаются через `go run` с зафиксированными версиями,
 ставить их в систему не нужно. Сгенерированный код в `api/gen` коммитится вместе с proto-файлом.
+
+## 7. Redis: кеширование в Ledger
+
+Кеш есть только в Ledger. Gateway и клиенты о нём не знают: ответ с кешем и без него одинаковый.
+Клиент — официальный `github.com/redis/go-redis/v9`.
+
+### Ключи и TTL
+
+| Что кешируется | Ключ | TTL | Значение |
+|---|---|---|---|
+| отчёт `GET /api/reports/summary` (`GetReportSummary`) | `report:summary:{user_id}:{from}:{to}`, например `report:summary:1:2025-09-01:2025-09-30` | `REPORT_CACHE_TTL`, по умолчанию `30s` | JSON отчёта |
+| список бюджетов `GET /api/budgets` (`ListBudgets`) | `budgets:all:{user_id}`, например `budgets:all:1` | `BUDGETS_CACHE_TTL`, по умолчанию `30s` | JSON списка бюджетов |
+
+Даты в ключе — в формате `YYYY-MM-DD`. Значения хранятся JSON-строкой, суммы в них в копейках, как внутри Ledger.
+
+**Почему в ключах есть `user_id`.** В задании ключи `report:summary:<from>:<to>` и `budgets:all`. В этом проекте есть
+регистрация, и у каждого пользователя свои траты и бюджеты. Без `user_id` второй пользователь получил бы из кеша
+отчёт первого за тот же период. Поэтому к ключу из задания добавлен `user_id`. Его берёт из JWT Gateway и передаёт
+в Ledger в gRPC-запросе.
+
+### Как работает
+
+Чтение (отчёт и список бюджетов устроены одинаково):
+
+1. `GET` ключа. Если значение есть, оно разбирается из JSON и возвращается, в БД запрос не идёт — **cache hit**.
+2. Если ключа нет — **cache miss**: данные берутся из PostgreSQL (для отчёта — `SUM(amount) ... GROUP BY category`
+   за период плюс бюджеты пользователя), записываются в Redis командой `SET` с TTL (**cache set**) и возвращаются.
+
+Инвалидация:
+
+- `POST /api/budgets` (создание или изменение бюджета) — `DEL budgets:all:{user_id}`. Это требование задания:
+  после изменения бюджета следующий `GET /api/budgets` снова идёт в БД.
+- Кроме того, при изменении бюджета и при успешном создании транзакции удаляются все отчёты этого пользователя.
+  Их ищем через `SCAN` по шаблону `report:summary:{user_id}:*` (а не `KEYS`, чтобы не блокировать Redis) и удаляем `DEL`.
+  Удаляются отчёты за все периоды, потому что новая трата или новый лимит могут попасть в любой из них. В задании этого
+  нет, но без этого отчёт до 30 секунд показывал бы старые суммы.
+- Транзакция, отклонённая из-за превышения бюджета (409), ничего не меняет и кеш не трогает.
+
+Каждый шаг пишется в лог Ledger (JSON, `log/slog`): `cache hit`, `cache miss`, `cache set` (с `ttl`), `cache invalidated`
+(по строке на каждый удалённый ключ).
+
+Ошибки Redis при чтении, записи и удалении только логируются с уровнем `WARN`, запрос всё равно отрабатывает
+через БД. Если Redis недоступен уже при старте Ledger, сервис пишет `redis unavailable, working without cache`
+и работает без кеша до перезапуска.
+
+### Где код
+
+- `ledger/internal/cache/redis.go` — подключение (`Connect` с проверкой `PING`) и операции `Get`, `Set`, `Delete`,
+  `DeleteMatch` (`SCAN` + `DEL`).
+- `ledger/internal/usecase/cache.go` — интерфейсы `ReportCache` и `BudgetCache`, через которые usecase работает с кешем,
+  и общие функции чтения и записи с логами hit/miss/set.
+- `ledger/internal/usecase/report.go` — кеш отчёта и инвалидация отчётов пользователя.
+- `ledger/internal/usecase/budget.go` — кеш списка бюджетов и его удаление после `SetBudget`.
+- `ledger/internal/usecase/transaction.go` — инвалидация отчётов после новой транзакции.
+- `ledger/cmd/main.go` — подключение при старте и запуск без Redis, `ledger/internal/config/config.go` — переменные окружения.
+- Тесты: `report_test.go`, `budget_test.go`, `transaction_test.go` в `ledger/internal/usecase` с ручным фейком кеша
+  (`fakes_test.go`): hit не ходит в БД, miss идёт в БД и пишет в кеш с нужным TTL, кеш раздельный для пользователей,
+  `SetBudget` и новая транзакция удаляют нужные ключи, ошибка Redis не ломает запрос.
+
+### Переменные окружения
+
+| Переменная | По умолчанию | Назначение |
+|---|---|---|
+| `REDIS_ADDR` | `localhost:6379` | адрес Redis (в compose задан `redis:6379`) |
+| `REDIS_DB` | `0` | номер базы Redis |
+| `REDIS_PASSWORD` | пусто | пароль Redis |
+| `REPORT_CACHE_TTL` | `30s` | TTL отчёта |
+| `BUDGETS_CACHE_TTL` | `30s` | TTL списка бюджетов |
+
+TTL задаётся в формате Go (`10s`, `1m`) и должен быть больше нуля, иначе Ledger не стартует.
+
+### Запуск Redis
+
+Через compose Redis поднимается вместе со всеми сервисами (`docker compose up -d --build`, см. раздел 1). Наружу он
+не публикуется, `redis-cli` запускается внутри контейнера: `docker compose exec redis redis-cli`.
+
+Отдельно, для локального запуска Ledger через `go run` (раздел 2):
+
+```bash
+docker run -p 6379:6379 --name cashcraft-redis -d redis:7-alpine
+docker exec -it cashcraft-redis redis-cli PING
+# PONG
+```
+
+Ledger по умолчанию подключается к `localhost:6379`, база `0`, без пароля.
+
+### Демонстрация
+
+Всё ниже выполняется на compose (`docker compose up -d --build`). Шаги с hit нужно делать в пределах 30 секунд
+после miss, иначе ключ истечёт по TTL и снова будет miss.
+
+В отдельном терминале смотрим логи Ledger:
+
+```bash
+docker compose logs -f --no-log-prefix ledger | grep '"cache'
+```
+
+При старте Ledger в его логе (`docker compose logs ledger`) есть строка о подключении:
+
+```
+{"time":"...","level":"INFO","msg":"redis connected","addr":"redis:6379","db":0}
+```
+
+**1. Получаем токен.** id пользователя из ответа на регистрацию входит в ключи кеша.
+
+```bash
+curl -X POST http://localhost:8080/api/auth/register \
+  -d '{"email":"redis-demo@example.com","password":"secret123"}'
+# {"id":1,"email":"redis-demo@example.com","created_at":"..."}
+
+TOKEN=$(curl -s -X POST http://localhost:8080/api/auth/login \
+  -d '{"email":"redis-demo@example.com","password":"secret123"}' | jq -r .token)
+```
+
+Ниже в ключах `1` — этот id, у вас он может быть другим.
+
+**2. Два одинаковых запроса отчёта: miss, затем hit.**
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" 'http://localhost:8080/api/reports/summary?from=2025-09-01&to=2025-09-30'
+curl -H "Authorization: Bearer $TOKEN" 'http://localhost:8080/api/reports/summary?from=2025-09-01&to=2025-09-30'
+```
+
+Ответы одинаковые, в логе Ledger:
+
+```
+{"time":"...","level":"INFO","msg":"cache miss","key":"report:summary:1:2025-09-01:2025-09-30"}
+{"time":"...","level":"INFO","msg":"cache set","key":"report:summary:1:2025-09-01:2025-09-30","ttl":"30s"}
+{"time":"...","level":"INFO","msg":"cache hit","key":"report:summary:1:2025-09-01:2025-09-30"}
+```
+
+**3. Ключи и TTL в Redis.**
+
+```bash
+docker compose exec redis redis-cli KEYS '*'
+# 1) "report:summary:1:2025-09-01:2025-09-30"
+
+docker compose exec redis redis-cli TTL report:summary:1:2025-09-01:2025-09-30
+# (integer) 24        — сколько секунд осталось из 30, через 30 секунд ключ пропадёт (TTL вернёт -2)
+
+docker compose exec redis redis-cli GET report:summary:1:2025-09-01:2025-09-30
+# "{\"From\":\"2025-09-01\",\"To\":\"2025-09-30\",\"Months\":1,\"Categories\":[],\"Total\":0}"
+```
+
+`KEYS` здесь только для демонстрации, сам Ledger ищет ключи через `SCAN`.
+
+**4. Список бюджетов: miss, затем hit.**
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/budgets
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/budgets
+docker compose exec redis redis-cli TTL budgets:all:1
+# (integer) 28
+```
+
+```
+{"time":"...","level":"INFO","msg":"cache miss","key":"budgets:all:1"}
+{"time":"...","level":"INFO","msg":"cache set","key":"budgets:all:1","ttl":"30s"}
+{"time":"...","level":"INFO","msg":"cache hit","key":"budgets:all:1"}
+```
+
+**5. Изменение бюджета сбрасывает кеш.**
+
+```bash
+curl -X POST http://localhost:8080/api/budgets \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"category":"food","limit":1000}'
+# {"category":"food","limit":1000.00}
+```
+
+```
+{"time":"...","level":"INFO","msg":"cache invalidated","key":"budgets:all:1"}
+{"time":"...","level":"INFO","msg":"cache invalidated","key":"report:summary:1:2025-09-01:2025-09-30"}
+```
+
+Строка про отчёт появится, только если его ключ ещё не истёк. Следующий запрос списка снова идёт в БД и уже
+содержит новый бюджет:
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/budgets
+# [{"category":"food","limit":1000.00}]
+```
+
+```
+{"time":"...","level":"INFO","msg":"cache miss","key":"budgets:all:1"}
+{"time":"...","level":"INFO","msg":"cache set","key":"budgets:all:1","ttl":"30s"}
+```
+
+**6. Новая трата сбрасывает отчёты пользователя.**
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" 'http://localhost:8080/api/reports/summary?from=2025-09-01&to=2025-09-30'
+curl -X POST http://localhost:8080/api/transactions \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"amount":250.50,"category":"food","date":"2025-09-10"}'
+curl -H "Authorization: Bearer $TOKEN" 'http://localhost:8080/api/reports/summary?from=2025-09-01&to=2025-09-30'
+# {"from":"2025-09-01","to":"2025-09-30","months":1,"categories":[{"category":"food","spent":250.50,"limit":1000.00,"percent":25.05}],"total":250.50}
+```
+
+```
+{"time":"...","level":"INFO","msg":"cache miss","key":"report:summary:1:2025-09-01:2025-09-30"}
+{"time":"...","level":"INFO","msg":"cache set","key":"report:summary:1:2025-09-01:2025-09-30","ttl":"30s"}
+{"time":"...","level":"INFO","msg":"cache invalidated","key":"report:summary:1:2025-09-01:2025-09-30"}
+{"time":"...","level":"INFO","msg":"cache miss","key":"report:summary:1:2025-09-01:2025-09-30"}
+{"time":"...","level":"INFO","msg":"cache set","key":"report:summary:1:2025-09-01:2025-09-30","ttl":"30s"}
+```
+
+**7. Работа без Redis.** Останавливаем Redis при работающем Ledger, запросы продолжают работать через БД:
+
+```bash
+docker compose stop redis
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/budgets
+# [{"category":"food","limit":1000.00}]
+```
+
+В логе Ledger вместо hit/miss предупреждения:
+
+```
+{"time":"...","level":"WARN","msg":"cache get failed","key":"budgets:all:1","err":"redis get budgets:all:1: dial tcp: lookup redis ..."}
+{"time":"...","level":"WARN","msg":"cache set failed","key":"budgets:all:1","err":"redis set budgets:all:1: dial tcp: lookup redis ..."}
+```
+
+Если перезапустить Ledger без Redis, он всё равно стартует и работает без кеша:
+
+```bash
+docker compose restart ledger
+docker compose logs --no-log-prefix ledger | grep -E 'redis unavailable|ledger started' | tail -n 2
+# {"time":"...","level":"WARN","msg":"redis unavailable, working without cache","addr":"redis:6379","err":"ping redis: ..."}
+# {"time":"...","level":"INFO","msg":"ledger started","addr":":9090"}
+```
+
+Возвращаем Redis и перезапускаем Ledger, чтобы он снова подключился к кешу:
+
+```bash
+docker compose start redis
+docker compose restart ledger
+docker compose logs --no-log-prefix ledger | grep 'redis connected' | tail -n 1
+# {"time":"...","level":"INFO","msg":"redis connected","addr":"redis:6379","db":0}
+```
+
+Если Redis пропал и вернулся, пока Ledger работал, перезапуск не нужен: кеш снова начнёт работать сам.
