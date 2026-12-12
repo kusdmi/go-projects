@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // Budget — месячный лимит трат по категории. Limit хранится в копейках.
@@ -16,7 +17,7 @@ func (b Budget) Validate() error {
 	if b.UserID <= 0 {
 		return ErrUserRequired
 	}
-	if b.Category == "" {
+	if strings.TrimSpace(b.Category) == "" {
 		return errors.New("budget category cannot be empty")
 	}
 	if b.Limit <= 0 {

@@ -9,8 +9,9 @@ import (
 )
 
 // AddTransaction сохраняет транзакцию, если она не превышает бюджет категории.
-// Сгенерированный в БД ID записывается в tx.
+// В tx записываются нормализованная категория и сгенерированные в БД ID и время создания.
 func (s *Service) AddTransaction(ctx context.Context, tx *domain.Transaction) error {
+	tx.Category = domain.NormalizeCategory(tx.Category)
 	if err := tx.Validate(); err != nil {
 		return err
 	}

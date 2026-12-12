@@ -34,9 +34,9 @@ func (f *fakeLedger) ListTransactions(context.Context, int64) ([]ledger.Transact
 	return f.txs, f.listErr
 }
 
-func (f *fakeLedger) SetBudget(_ context.Context, b ledger.Budget) error {
+func (f *fakeLedger) SetBudget(_ context.Context, b ledger.Budget) (ledger.Budget, error) {
 	f.budgets = append(f.budgets, b)
-	return nil
+	return b, nil
 }
 
 func (f *fakeLedger) ListBudgets(context.Context, int64) ([]ledger.Budget, error) {
@@ -141,6 +141,12 @@ func TestTransactionHandlers(t *testing.T) {
 			name:       "negative amount",
 			fake:       &fakeLedger{},
 			body:       `{"amount":-50,"category":"food","date":"2025-09-10"}`,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "missing date",
+			fake:       &fakeLedger{},
+			body:       `{"amount":450,"category":"food"}`,
 			wantStatus: http.StatusBadRequest,
 		},
 		{

@@ -7,18 +7,20 @@ import (
 	"example.com/finance/ledger/internal/domain"
 )
 
-func (s *Service) SetBudget(ctx context.Context, b domain.Budget) error {
+// SetBudget создаёт или обновляет бюджет и возвращает его с нормализованной категорией.
+func (s *Service) SetBudget(ctx context.Context, b domain.Budget) (domain.Budget, error) {
+	b.Category = domain.NormalizeCategory(b.Category)
 	if err := b.Validate(); err != nil {
-		return err
+		return domain.Budget{}, err
 	}
 	if err := s.budgets.Set(ctx, b); err != nil {
-		return fmt.Errorf("set budget: %w", err)
+		return domain.Budget{}, fmt.Errorf("set budget: %w", err)
 	}
-	return nil
+	return b, nil
 }
 
 func (s *Service) GetBudget(ctx context.Context, userID int64, category string) (domain.Budget, error) {
-	return s.budgets.Get(ctx, userID, category)
+	return s.budgets.Get(ctx, userID, domain.NormalizeCategory(category))
 }
 
 func (s *Service) ListBudgets(ctx context.Context, userID int64) ([]domain.Budget, error) {

@@ -40,6 +40,14 @@ func TestAddTransaction(t *testing.T) {
 			wantSaved: 1,
 		},
 		{
+			name:      "category is normalized before budget check",
+			budgets:   []domain.Budget{food},
+			existing:  []domain.Transaction{{UserID: 1, Amount: 450000, Category: "food"}},
+			tx:        domain.Transaction{UserID: 1, Amount: 100000, Category: "  Food ", Date: "2025-09-11"},
+			wantErr:   domain.ErrBudgetExceeded,
+			wantSaved: 1,
+		},
+		{
 			name:      "other category budget is ignored",
 			budgets:   []domain.Budget{{UserID: 1, Category: "food", Limit: 100}},
 			tx:        domain.Transaction{UserID: 1, Amount: 100000, Category: "taxi", Date: "2025-09-11"},
@@ -85,7 +93,9 @@ func TestAddTransactionInvalid(t *testing.T) {
 		tx   domain.Transaction
 	}{
 		{"negative amount", domain.Transaction{UserID: 1, Amount: -1000, Category: "food"}},
-		{"no user", domain.Transaction{Amount: 1000, Category: "food"}},
+		{"no user", domain.Transaction{Amount: 1000, Category: "food", Date: "2025-09-10"}},
+		{"blank category", domain.Transaction{UserID: 1, Amount: 1000, Category: "  ", Date: "2025-09-10"}},
+		{"no date", domain.Transaction{UserID: 1, Amount: 1000, Category: "food"}},
 	}
 
 	for _, tt := range tests {
@@ -107,7 +117,7 @@ func TestAddTransactionBudgetLookupError(t *testing.T) {
 	dbErr := errors.New("connection refused")
 	svc := New(&fakeBudgets{err: dbErr}, &fakeTransactions{}, &fakeCache{}, 0)
 
-	err := svc.AddTransaction(context.Background(), &domain.Transaction{UserID: 1, Amount: 1000, Category: "food"})
+	err := svc.AddTransaction(context.Background(), &domain.Transaction{UserID: 1, Amount: 1000, Category: "food", Date: "2025-09-10"})
 	if !errors.Is(err, dbErr) {
 		t.Fatalf("expected wrapped db error, got %v", err)
 	}

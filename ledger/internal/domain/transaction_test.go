@@ -10,7 +10,11 @@ func TestTransactionValidate(t *testing.T) {
 		tx      Transaction
 		wantErr bool
 	}{
-		{"valid", Transaction{UserID: 1, Amount: 10000, Category: "food"}, false},
+		{"valid", Transaction{UserID: 1, Amount: 10000, Category: "food", Date: "2025-09-10"}, false},
+		{"blank category", Transaction{UserID: 1, Amount: 10000, Category: "  ", Date: "2025-09-10"}, true},
+		{"empty date", Transaction{UserID: 1, Amount: 10000, Category: "food"}, true},
+		{"wrong date format", Transaction{UserID: 1, Amount: 10000, Category: "food", Date: "10.09.2025"}, true},
+		{"impossible date", Transaction{UserID: 1, Amount: 10000, Category: "food", Date: "2025-02-30"}, true},
 		{"no user", Transaction{Amount: 10000, Category: "food"}, true},
 		{"too large", Transaction{UserID: 1, Amount: MaxAmount + 1, Category: "food"}, true},
 		{"zero amount", Transaction{UserID: 1, Amount: 0, Category: "food"}, true},

@@ -13,7 +13,7 @@ import (
 type Ledger interface {
 	AddTransaction(ctx context.Context, tx *ledger.Transaction) error
 	ListTransactions(ctx context.Context, userID int64) ([]ledger.Transaction, error)
-	SetBudget(ctx context.Context, b ledger.Budget) error
+	SetBudget(ctx context.Context, b ledger.Budget) (ledger.Budget, error)
 	ListBudgets(ctx context.Context, userID int64) ([]ledger.Budget, error)
 	GetReportSummary(ctx context.Context, userID int64, from, to string) (map[string]int64, error)
 }
@@ -112,12 +112,13 @@ func (h *Handler) CreateBudget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.ledger.SetBudget(r.Context(), b); err != nil {
+	saved, err := h.ledger.SetBudget(r.Context(), b)
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, FromDomainBudget(b))
+	writeJSON(w, http.StatusCreated, FromDomainBudget(saved))
 }
 
 func (h *Handler) ListBudgets(w http.ResponseWriter, r *http.Request) {
