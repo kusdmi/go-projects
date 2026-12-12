@@ -21,7 +21,8 @@ type Ledger struct {
 	redis *redis.Client
 }
 
-// New читает конфигурацию из окружения и подключается к PostgreSQL и Redis.
+// New читает конфигурацию из окружения, подключается к PostgreSQL и Redis
+// и применяет миграции.
 func New(ctx context.Context) (*Ledger, error) {
 	cfg, err := config.Load()
 	if err != nil {
@@ -30,6 +31,10 @@ func New(ctx context.Context) (*Ledger, error) {
 
 	db, err := postgres.Open(ctx, cfg.PostgresDSN)
 	if err != nil {
+		return nil, err
+	}
+	if err := postgres.Migrate(db); err != nil {
+		db.Close()
 		return nil, err
 	}
 

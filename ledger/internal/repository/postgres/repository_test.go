@@ -10,7 +10,7 @@ import (
 	"example.com/finance/ledger/internal/domain"
 )
 
-// openTestDB подключается к базе из TEST_POSTGRES_DSN и очищает таблицы.
+// openTestDB подключается к базе из TEST_POSTGRES_DSN, применяет миграции и очищает таблицы.
 // Без переменной тест пропускается, чтобы случайно не задеть чужую базу.
 func openTestDB(t *testing.T) *sql.DB {
 	t.Helper()
@@ -25,6 +25,10 @@ func openTestDB(t *testing.T) *sql.DB {
 		t.Fatalf("open test db: %v", err)
 	}
 	t.Cleanup(func() { db.Close() })
+
+	if err := Migrate(db); err != nil {
+		t.Fatalf("migrate test db: %v", err)
+	}
 
 	if _, err := db.Exec("TRUNCATE TABLE expenses, budgets RESTART IDENTITY CASCADE"); err != nil {
 		t.Fatalf("truncate tables: %v", err)
