@@ -19,6 +19,7 @@ import (
 type fakeServer struct {
 	ledgerv1.UnimplementedLedgerServiceServer
 	lastUserID int64
+	delay      time.Duration
 }
 
 func (s *fakeServer) CreateTransaction(_ context.Context, req *ledgerv1.CreateTransactionRequest) (*ledgerv1.CreateTransactionResponse, error) {
@@ -35,8 +36,15 @@ func (s *fakeServer) CreateTransaction(_ context.Context, req *ledgerv1.CreateTr
 	}}, nil
 }
 
-func (s *fakeServer) ListBudgets(_ context.Context, req *ledgerv1.ListBudgetsRequest) (*ledgerv1.ListBudgetsResponse, error) {
+func (s *fakeServer) ListBudgets(ctx context.Context, req *ledgerv1.ListBudgetsRequest) (*ledgerv1.ListBudgetsResponse, error) {
 	s.lastUserID = req.GetUserId()
+	if s.delay > 0 {
+		select {
+		case <-time.After(s.delay):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	return &ledgerv1.ListBudgetsResponse{Budgets: []*ledgerv1.Budget{{Category: "food", Limit: 500000}}}, nil
 }
 
@@ -50,9 +58,16 @@ func newTestLedger(t *testing.T, srv ledgerv1.LedgerServiceServer) *Ledger {
 	go func() { _ = s.Serve(lis) }()
 	t.Cleanup(s.Stop)
 
+	return newTestClient(t, func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }, time.Second)
+}
+
+func newTestClient(t *testing.T, dial func(context.Context, string) (net.Conn, error), timeout time.Duration) *Ledger {
+	t.Helper()
+
 	conn, err := grpc.NewClient("passthrough:///bufnet",
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
+		grpc.WithContextDialer(dial),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithUnaryInterceptor(timeoutInterceptor(timeout)),
 	)
 	if err != nil {
 		t.Fatalf("dial bufconn: %v", err)
@@ -100,5 +115,38 @@ func TestListBudgets(t *testing.T) {
 	}
 	if len(budgets) != 1 || budgets[0] != (Budget{Category: "food", Limit: 500000}) {
 		t.Errorf("unexpected budgets: %+v", budgets)
+	}
+}
+
+func TestSlowLedgerIsTimeout(t *testing.T) {
+	lis := bufconn.Listen(1 << 20)
+	s := grpc.NewServer()
+	ledgerv1.RegisterLedgerServiceServer(s, &fakeServer{delay: time.Second})
+	go func() { _ = s.Serve(lis) }()
+	t.Cleanup(s.Stop)
+
+	l := newTestClient(t, func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }, 100*time.Millisecond)
+
+	_, err := l.ListBudgets(context.Background(), 1)
+	if code := status.Code(err); code != codes.DeadlineExceeded {
+		t.Errorf("expected DeadlineExceeded from connected but slow ledger, got %v", err)
+	}
+}
+
+func TestUnreachableLedgerIsUnavailable(t *testing.T) {
+	// Дозвон висит до отмены, как при долгом резолве имени остановленного сервиса.
+	hang := func(ctx context.Context, _ string) (net.Conn, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	l := newTestClient(t, hang, 100*time.Millisecond)
+
+	start := time.Now()
+	_, err := l.ListBudgets(context.Background(), 1)
+	if code := status.Code(err); code != codes.Unavailable {
+		t.Errorf("expected Unavailable when connection is not established, got %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("call must be limited by timeout, took %v", elapsed)
 	}
 }

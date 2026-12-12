@@ -142,6 +142,7 @@ gRPC-кодом и переводятся в HTTP-статус:
 | `REPORT_CACHE_TTL` | `30s` | TTL кеша отчёта |
 | `HTTP_ADDR` | `:8080` | адрес HTTP-сервера Gateway |
 | `LEDGER_GRPC_ADDR` | `:9090` в Ledger, `localhost:9090` в Gateway | адрес, который слушает Ledger и к которому подключается Gateway |
+| `LEDGER_TIMEOUT` | `5s` | сколько Gateway ждёт ответа Ledger; если соединения так и нет — 503, если Ledger на связи, но не ответил — 504 |
 | `LOG_LEVEL` | `info` | уровень логов (`debug`, `info`, `warn`, `error`) |
 | `TEST_POSTGRES_DSN` | — | база для интеграционных тестов |
 
