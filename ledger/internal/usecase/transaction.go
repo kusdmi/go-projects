@@ -26,6 +26,7 @@ func (s *Service) AddTransaction(ctx context.Context, tx *domain.Transaction) er
 		}
 		return fmt.Errorf("add transaction: %w", err)
 	}
+	s.invalidateReports(ctx, tx.UserID)
 	return nil
 }
 

@@ -2,6 +2,8 @@ package usecase
 
 import (
 	"context"
+	"path"
+	"sort"
 	"time"
 
 	"example.com/finance/ledger/internal/domain"
@@ -130,4 +132,15 @@ func (f *fakeCache) Delete(_ context.Context, keys ...string) error {
 		f.deleted = append(f.deleted, k)
 	}
 	return nil
+}
+
+func (f *fakeCache) DeleteMatch(ctx context.Context, pattern string) ([]string, error) {
+	var keys []string
+	for k := range f.data {
+		if ok, _ := path.Match(pattern, k); ok {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	return keys, f.Delete(ctx, keys...)
 }

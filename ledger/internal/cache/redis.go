@@ -70,3 +70,23 @@ func (r *Redis) Delete(ctx context.Context, keys ...string) error {
 	}
 	return nil
 }
+
+// DeleteMatch удаляет все ключи по glob-шаблону и возвращает удалённые ключи.
+// Ключи ищутся через SCAN, а не KEYS, чтобы не блокировать Redis на большой базе.
+func (r *Redis) DeleteMatch(ctx context.Context, pattern string) ([]string, error) {
+	var keys []string
+	iter := r.client.Scan(ctx, 0, pattern, 100).Iterator()
+	for iter.Next(ctx) {
+		keys = append(keys, iter.Val())
+	}
+	if err := iter.Err(); err != nil {
+		return nil, fmt.Errorf("redis scan %s: %w", pattern, err)
+	}
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	if err := r.Delete(ctx, keys...); err != nil {
+		return nil, err
+	}
+	return keys, nil
+}

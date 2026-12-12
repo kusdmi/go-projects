@@ -133,3 +133,28 @@ func TestSetBudgetKeepsCacheOnError(t *testing.T) {
 		t.Errorf("failed SetBudget must not invalidate cache, deleted: %v", cache.deleted)
 	}
 }
+
+func TestSetBudgetInvalidatesReports(t *testing.T) {
+	ctx := context.Background()
+	txs := &fakeTransactions{summary: map[string]int64{"food": 200000}}
+	cache := &fakeCache{}
+	svc := New(&fakeBudgets{}, txs, Caches{Reports: cache, ReportTTL: time.Minute, Budgets: cache, BudgetsTTL: time.Minute})
+
+	if _, err := svc.GetReportSummary(ctx, 1, "2025-09-01", "2025-09-30"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetBudget(ctx, domain.Budget{UserID: 1, Category: "food", Limit: 400000}); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := svc.GetReportSummary(ctx, 1, "2025-09-01", "2025-09-30")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if txs.summaryCalls != 2 {
+		t.Errorf("report after SetBudget must be rebuilt, repository calls: %d", txs.summaryCalls)
+	}
+	if len(report.Categories) != 1 || report.Categories[0].Limit != 400000 {
+		t.Errorf("report must include the new budget, got %+v", report)
+	}
+}

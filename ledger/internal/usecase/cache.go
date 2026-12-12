@@ -11,6 +11,8 @@ import (
 type ReportCache interface {
 	Get(ctx context.Context, key string) ([]byte, bool, error)
 	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
+	// DeleteMatch удаляет ключи по glob-шаблону и возвращает удалённые.
+	DeleteMatch(ctx context.Context, pattern string) ([]string, error)
 }
 
 type BudgetCache interface {

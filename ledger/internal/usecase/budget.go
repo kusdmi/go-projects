@@ -18,6 +18,7 @@ func (s *Service) SetBudget(ctx context.Context, b domain.Budget) (domain.Budget
 		return domain.Budget{}, fmt.Errorf("set budget: %w", err)
 	}
 	s.invalidateBudgets(ctx, b.UserID)
+	s.invalidateReports(ctx, b.UserID)
 	return b, nil
 }
 

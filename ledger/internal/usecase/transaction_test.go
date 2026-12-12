@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	"example.com/finance/ledger/internal/domain"
@@ -170,6 +171,49 @@ func TestListTransactionsFilter(t *testing.T) {
 			}
 			if txs.lastFilter != tt.want {
 				t.Errorf("expected repository filter %+v, got %+v", tt.want, txs.lastFilter)
+			}
+		})
+	}
+}
+
+func TestAddTransactionInvalidatesReports(t *testing.T) {
+	newCache := func() *fakeCache {
+		return &fakeCache{data: map[string][]byte{
+			"report:summary:1:2025-09-01:2025-09-30":  []byte("{}"),
+			"report:summary:1:2025-01-01:2025-12-31":  []byte("{}"),
+			"report:summary:12:2025-09-01:2025-09-30": []byte("{}"),
+			"budgets:all:1": []byte("[]"),
+		}}
+	}
+
+	tests := []struct {
+		name        string
+		budgets     []domain.Budget
+		wantDeleted []string
+		wantErr     error
+	}{
+		{
+			name:        "saved transaction drops only this user reports",
+			wantDeleted: []string{"report:summary:1:2025-01-01:2025-12-31", "report:summary:1:2025-09-01:2025-09-30"},
+		},
+		{
+			name:    "rejected transaction keeps cache",
+			budgets: []domain.Budget{{UserID: 1, Category: "food", Limit: 100}},
+			wantErr: domain.ErrBudgetExceeded,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cache := newCache()
+			svc := New(&fakeBudgets{}, &fakeTransactions{budgets: tt.budgets}, Caches{Reports: cache, Budgets: cache})
+
+			tx := domain.Transaction{UserID: 1, Amount: 10000, Category: "food", Date: "2025-09-10"}
+			if err := svc.AddTransaction(context.Background(), &tx); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("AddTransaction() error = %v, want %v", err, tt.wantErr)
+			}
+			if !reflect.DeepEqual(cache.deleted, tt.wantDeleted) {
+				t.Errorf("deleted keys %v, want %v", cache.deleted, tt.wantDeleted)
 			}
 		})
 	}
