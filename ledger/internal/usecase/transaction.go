@@ -29,11 +29,17 @@ func (s *Service) AddTransaction(ctx context.Context, tx *domain.Transaction) er
 	return nil
 }
 
-func (s *Service) ListTransactions(ctx context.Context, userID int64) ([]domain.Transaction, error) {
+// ListTransactions возвращает транзакции пользователя, новые сверху. Все поля фильтра необязательны,
+// категория нормализуется так же, как при создании транзакции.
+func (s *Service) ListTransactions(ctx context.Context, userID int64, f domain.TransactionFilter) ([]domain.Transaction, error) {
 	if userID <= 0 {
 		return nil, domain.ErrUserRequired
 	}
-	txs, err := s.transactions.List(ctx, userID)
+	f.Category = domain.NormalizeCategory(f.Category)
+	if err := f.Validate(); err != nil {
+		return nil, err
+	}
+	txs, err := s.transactions.List(ctx, userID, f)
 	if err != nil {
 		return nil, fmt.Errorf("list transactions: %w", err)
 	}

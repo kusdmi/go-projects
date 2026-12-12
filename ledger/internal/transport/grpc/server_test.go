@@ -19,6 +19,7 @@ type fakeLedger struct {
 	err     error
 	added   []domain.Transaction
 	budgets []domain.Budget
+	filter  domain.TransactionFilter
 }
 
 func (f *fakeLedger) AddTransaction(_ context.Context, tx *domain.Transaction) error {
@@ -31,7 +32,8 @@ func (f *fakeLedger) AddTransaction(_ context.Context, tx *domain.Transaction) e
 	return nil
 }
 
-func (f *fakeLedger) ListTransactions(context.Context, int64) ([]domain.Transaction, error) {
+func (f *fakeLedger) ListTransactions(_ context.Context, _ int64, filter domain.TransactionFilter) ([]domain.Transaction, error) {
+	f.filter = filter
 	return f.added, f.err
 }
 
@@ -111,6 +113,22 @@ func TestHandlerErrors(t *testing.T) {
 				t.Errorf("ListBudgets: expected %v, got %v", tt.wantCode, code)
 			}
 		})
+	}
+}
+
+func TestListTransactionsPassesFilter(t *testing.T) {
+	fake := &fakeLedger{}
+	h := NewHandler(fake)
+
+	_, err := h.ListTransactions(context.Background(), &ledgerv1.ListTransactionsRequest{
+		UserId: 1, From: "2025-09-01", To: "2025-09-30", Category: "food",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := domain.TransactionFilter{From: "2025-09-01", To: "2025-09-30", Category: "food"}
+	if fake.filter != want {
+		t.Errorf("expected filter %+v, got %+v", want, fake.filter)
 	}
 }
 

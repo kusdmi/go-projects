@@ -30,15 +30,30 @@ func period(w http.ResponseWriter, r *http.Request) (from, to string, ok bool) {
 		httperr.Validation(w, "from and to query parameters are required")
 		return "", "", false
 	}
-	start, err1 := time.Parse(time.DateOnly, from)
-	end, err2 := time.Parse(time.DateOnly, to)
-	if err1 != nil || err2 != nil {
-		httperr.Validation(w, "from and to must be in YYYY-MM-DD format")
-		return "", "", false
-	}
-	if start.After(end) {
-		httperr.Validation(w, "from must not be after to")
+	if msg := checkDates(from, to); msg != "" {
+		httperr.Validation(w, msg)
 		return "", "", false
 	}
 	return from, to, true
+}
+
+// checkDates проверяет необязательные даты периода: формат YYYY-MM-DD и from <= to, если заданы обе.
+// Возвращает текст ошибки для клиента или пустую строку.
+func checkDates(from, to string) string {
+	var start, end time.Time
+	var err error
+	if from != "" {
+		if start, err = time.Parse(time.DateOnly, from); err != nil {
+			return "from must be in YYYY-MM-DD format"
+		}
+	}
+	if to != "" {
+		if end, err = time.Parse(time.DateOnly, to); err != nil {
+			return "to must be in YYYY-MM-DD format"
+		}
+	}
+	if from != "" && to != "" && start.After(end) {
+		return "from must not be after to"
+	}
+	return ""
 }

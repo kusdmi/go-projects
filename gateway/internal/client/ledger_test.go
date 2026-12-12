@@ -20,7 +20,13 @@ import (
 type fakeServer struct {
 	ledgerv1.UnimplementedLedgerServiceServer
 	lastUserID int64
+	lastList   *ledgerv1.ListTransactionsRequest
 	delay      time.Duration
+}
+
+func (s *fakeServer) ListTransactions(_ context.Context, req *ledgerv1.ListTransactionsRequest) (*ledgerv1.ListTransactionsResponse, error) {
+	s.lastList = req
+	return &ledgerv1.ListTransactionsResponse{Transactions: []*ledgerv1.Transaction{{Id: 1, Amount: 100, Category: "food"}}}, nil
 }
 
 func (s *fakeServer) CreateTransaction(_ context.Context, req *ledgerv1.CreateTransactionRequest) (*ledgerv1.CreateTransactionResponse, error) {
@@ -192,5 +198,22 @@ func TestExportTransactions(t *testing.T) {
 	}
 	if srv.lastUserID != 5 || string(data) != "date,amount,category,description\n" {
 		t.Errorf("unexpected export for user %d: %q", srv.lastUserID, data)
+	}
+}
+
+func TestListTransactions(t *testing.T) {
+	srv := &fakeServer{}
+	l := newTestLedger(t, srv)
+
+	txs, err := l.ListTransactions(context.Background(), 2, TransactionFilter{From: "2025-09-01", To: "2025-09-30", Category: "food"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	req := srv.lastList
+	if req.GetUserId() != 2 || req.GetFrom() != "2025-09-01" || req.GetTo() != "2025-09-30" || req.GetCategory() != "food" {
+		t.Errorf("filter was not passed to ledger: %v", req)
+	}
+	if len(txs) != 1 || txs[0].ID != 1 {
+		t.Errorf("unexpected transactions: %+v", txs)
 	}
 }

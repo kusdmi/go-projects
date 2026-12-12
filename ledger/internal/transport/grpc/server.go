@@ -14,7 +14,7 @@ import (
 // Ledger — операции usecase, которые нужны gRPC-хендлерам.
 type Ledger interface {
 	AddTransaction(ctx context.Context, tx *domain.Transaction) error
-	ListTransactions(ctx context.Context, userID int64) ([]domain.Transaction, error)
+	ListTransactions(ctx context.Context, userID int64, f domain.TransactionFilter) ([]domain.Transaction, error)
 	SetBudget(ctx context.Context, b domain.Budget) (domain.Budget, error)
 	ListBudgets(ctx context.Context, userID int64) ([]domain.Budget, error)
 	GetReportSummary(ctx context.Context, userID int64, from, to string) (domain.Report, error)
@@ -52,7 +52,8 @@ func (h *Handler) CreateTransaction(ctx context.Context, req *ledgerv1.CreateTra
 }
 
 func (h *Handler) ListTransactions(ctx context.Context, req *ledgerv1.ListTransactionsRequest) (*ledgerv1.ListTransactionsResponse, error) {
-	txs, err := h.ledger.ListTransactions(ctx, req.GetUserId())
+	filter := domain.TransactionFilter{From: req.GetFrom(), To: req.GetTo(), Category: req.GetCategory()}
+	txs, err := h.ledger.ListTransactions(ctx, req.GetUserId(), filter)
 	if err != nil {
 		return nil, toStatus(ctx, err)
 	}

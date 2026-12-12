@@ -97,8 +97,13 @@ curl http://localhost:8080/api/budgets
 curl -X POST http://localhost:8080/api/transactions \
   -d '{"amount":450,"category":"food","description":"lunch","date":"2025-09-10"}'
 
-# список трат
+# список трат, новые сверху
 curl http://localhost:8080/api/transactions
+
+# список с фильтрами: все параметры необязательны, from и to входят в период,
+# категория нормализуется так же, как при создании (Food = food)
+curl 'http://localhost:8080/api/transactions?from=2025-09-01&to=2025-09-30&category=Food'
+curl 'http://localhost:8080/api/transactions?category=taxi'
 
 # сводка по категориям за период, кешируется в Redis
 curl 'http://localhost:8080/api/reports/summary?from=2025-09-01&to=2025-09-30'

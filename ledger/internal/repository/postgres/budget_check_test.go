@@ -49,7 +49,7 @@ func TestAddPassesMonthSpendingToCheck(t *testing.T) {
 		t.Errorf("expected limit 100000 and september food spending 60000, got %+v and %d", gotBudget, gotSpent)
 	}
 
-	list, err := repo.List(ctx, 1)
+	list, err := repo.List(ctx, 1, domain.TransactionFilter{})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}

@@ -43,6 +43,7 @@ type fakeTransactions struct {
 	items        []domain.Transaction
 	budgets      []domain.Budget
 	addErr       error
+	lastFilter   domain.TransactionFilter
 	summary      map[string]int64
 	summaryCalls int
 }
@@ -71,7 +72,8 @@ func (f *fakeTransactions) Add(_ context.Context, tx *domain.Transaction, check 
 	return nil
 }
 
-func (f *fakeTransactions) List(_ context.Context, userID int64) ([]domain.Transaction, error) {
+func (f *fakeTransactions) List(_ context.Context, userID int64, filter domain.TransactionFilter) ([]domain.Transaction, error) {
+	f.lastFilter = filter
 	var res []domain.Transaction
 	for _, tx := range f.items {
 		if tx.UserID == userID {

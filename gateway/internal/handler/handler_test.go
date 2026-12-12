@@ -20,6 +20,7 @@ type fakeLedger struct {
 	budgets []client.Budget
 	txs     []client.Transaction
 	userIDs []int64
+	filter  client.TransactionFilter
 	addErr  error
 	listErr error
 }
@@ -34,7 +35,8 @@ func (f *fakeLedger) CreateTransaction(_ context.Context, userID int64, tx clien
 	return tx, nil
 }
 
-func (f *fakeLedger) ListTransactions(context.Context, int64) ([]client.Transaction, error) {
+func (f *fakeLedger) ListTransactions(_ context.Context, _ int64, filter client.TransactionFilter) ([]client.Transaction, error) {
+	f.filter = filter
 	return f.txs, f.listErr
 }
 
@@ -426,6 +428,42 @@ func TestExportTransactionsErrors(t *testing.T) {
 				t.Errorf("expected status %d, got %d", tt.wantStatus, w.Code)
 			}
 			assertError(t, w, tt.wantCode)
+		})
+	}
+}
+
+func TestListTransactionsFilters(t *testing.T) {
+	tests := []struct {
+		name       string
+		query      string
+		wantStatus int
+		wantFilter client.TransactionFilter
+	}{
+		{"no filters", "", http.StatusOK, client.TransactionFilter{}},
+		{"all filters", "?from=2025-09-01&to=2025-09-30&category=Food", http.StatusOK,
+			client.TransactionFilter{From: "2025-09-01", To: "2025-09-30", Category: "Food"}},
+		{"only from", "?from=2025-09-01", http.StatusOK, client.TransactionFilter{From: "2025-09-01"}},
+		{"only category", "?category=taxi", http.StatusOK, client.TransactionFilter{Category: "taxi"}},
+		{"bad from", "?from=01.09.2025", http.StatusBadRequest, client.TransactionFilter{}},
+		{"bad to", "?to=2025-02-30", http.StatusBadRequest, client.TransactionFilter{}},
+		{"from after to", "?from=2025-09-30&to=2025-09-01", http.StatusBadRequest, client.TransactionFilter{}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &fakeLedger{}
+			w := doRequest(t, NewRouter(fake), http.MethodGet, "/api/transactions"+tt.query, "")
+
+			if w.Code != tt.wantStatus {
+				t.Fatalf("expected status %d, got %d", tt.wantStatus, w.Code)
+			}
+			if tt.wantStatus == http.StatusBadRequest {
+				assertError(t, w, "validation_error")
+				return
+			}
+			if fake.filter != tt.wantFilter {
+				t.Errorf("expected filter %+v, got %+v", tt.wantFilter, fake.filter)
+			}
 		})
 	}
 }

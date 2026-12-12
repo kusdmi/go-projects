@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -105,7 +106,7 @@ func TestTransactionRepository(t *testing.T) {
 		}
 	}
 
-	list, err := repo.List(ctx, 1)
+	list, err := repo.List(ctx, 1, domain.TransactionFilter{})
 	if err != nil {
 		t.Fatalf("list transactions: %v", err)
 	}
@@ -114,6 +115,34 @@ func TestTransactionRepository(t *testing.T) {
 	}
 	if last := list[len(list)-1]; last.Amount != 150050 || last.Date != "2025-09-10" || last.Description != "lunch" {
 		t.Errorf("unexpected oldest transaction: %+v", last)
+	}
+
+	filters := []struct {
+		name    string
+		f       domain.TransactionFilter
+		wantIDs []int64
+	}{
+		{"from", domain.TransactionFilter{From: "2025-09-20"}, []int64{txs[2].ID, txs[1].ID}},
+		{"to", domain.TransactionFilter{To: "2025-09-20"}, []int64{txs[1].ID, txs[0].ID}},
+		{"period", domain.TransactionFilter{From: "2025-09-11", To: "2025-09-30"}, []int64{txs[1].ID}},
+		{"category", domain.TransactionFilter{Category: "taxi"}, []int64{txs[2].ID}},
+		{"category and period", domain.TransactionFilter{From: "2025-09-01", To: "2025-09-30", Category: "food"}, []int64{txs[1].ID, txs[0].ID}},
+		{"nothing matches", domain.TransactionFilter{Category: "cinema"}, nil},
+	}
+	for _, tt := range filters {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := repo.List(ctx, 1, tt.f)
+			if err != nil {
+				t.Fatalf("list: %v", err)
+			}
+			var ids []int64
+			for _, tx := range got {
+				ids = append(ids, tx.ID)
+			}
+			if !reflect.DeepEqual(ids, tt.wantIDs) {
+				t.Errorf("expected ids %v, got %v", tt.wantIDs, ids)
+			}
+		})
 	}
 
 	period, err := repo.ListByPeriod(ctx, 1, "2025-09-01", "2025-09-30")

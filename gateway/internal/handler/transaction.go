@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"example.com/finance/gateway/internal/client"
 	"example.com/finance/gateway/internal/httperr"
 )
 
@@ -26,8 +27,16 @@ func (h *Handler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, newTransactionResponse(saved))
 }
 
+// ListTransactions отдаёт транзакции, новые сверху. Фильтры from, to и category необязательны.
 func (h *Handler) ListTransactions(w http.ResponseWriter, r *http.Request) {
-	txs, err := h.ledger.ListTransactions(r.Context(), userID(r))
+	q := r.URL.Query()
+	filter := client.TransactionFilter{From: q.Get("from"), To: q.Get("to"), Category: q.Get("category")}
+	if msg := checkDates(filter.From, filter.To); msg != "" {
+		httperr.Validation(w, msg)
+		return
+	}
+
+	txs, err := h.ledger.ListTransactions(r.Context(), userID(r), filter)
 	if err != nil {
 		httperr.WriteGRPC(w, r, err)
 		return

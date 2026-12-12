@@ -137,3 +137,40 @@ func TestAddTransactionRepositoryError(t *testing.T) {
 		t.Fatalf("expected wrapped db error, got %v", err)
 	}
 }
+
+func TestListTransactionsFilter(t *testing.T) {
+	tests := []struct {
+		name    string
+		in      domain.TransactionFilter
+		want    domain.TransactionFilter
+		wantErr bool
+	}{
+		{"no filter", domain.TransactionFilter{}, domain.TransactionFilter{}, false},
+		{"category is normalized", domain.TransactionFilter{Category: "  Food "}, domain.TransactionFilter{Category: "food"}, false},
+		{"period", domain.TransactionFilter{From: "2025-09-01", To: "2025-09-30"}, domain.TransactionFilter{From: "2025-09-01", To: "2025-09-30"}, false},
+		{"from after to", domain.TransactionFilter{From: "2025-09-30", To: "2025-09-01"}, domain.TransactionFilter{}, true},
+		{"bad date", domain.TransactionFilter{To: "30.09.2025"}, domain.TransactionFilter{}, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			txs := &fakeTransactions{}
+			svc := New(&fakeBudgets{}, txs, &fakeCache{}, 0)
+
+			_, err := svc.ListTransactions(context.Background(), 1, tt.in)
+			if tt.wantErr {
+				var ve *domain.ValidationError
+				if !errors.As(err, &ve) {
+					t.Fatalf("expected validation error, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if txs.lastFilter != tt.want {
+				t.Errorf("expected repository filter %+v, got %+v", tt.want, txs.lastFilter)
+			}
+		})
+	}
+}

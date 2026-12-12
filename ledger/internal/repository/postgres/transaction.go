@@ -95,14 +95,18 @@ func monthSpent(ctx context.Context, dbTx *sql.Tx, userID int64, category, date 
 	return spent, nil
 }
 
-func (r *TransactionRepository) List(ctx context.Context, userID int64) ([]domain.Transaction, error) {
+// List возвращает транзакции пользователя, новые сверху. Пустые поля фильтра не ограничивают выборку.
+func (r *TransactionRepository) List(ctx context.Context, userID int64, f domain.TransactionFilter) ([]domain.Transaction, error) {
 	query := `
 		SELECT id, (amount * 100)::bigint, category, description, date, created_at
 		FROM expenses
 		WHERE user_id = $1
+		  AND ($2::date IS NULL OR date >= $2::date)
+		  AND ($3::date IS NULL OR date <= $3::date)
+		  AND ($4::text IS NULL OR category = $4::text)
 		ORDER BY date DESC, id DESC
 	`
-	rows, err := r.db.QueryContext(ctx, query, userID)
+	rows, err := r.db.QueryContext(ctx, query, userID, nullIfEmpty(f.From), nullIfEmpty(f.To), nullIfEmpty(f.Category))
 	if err != nil {
 		return nil, fmt.Errorf("select transactions: %w", err)
 	}
@@ -122,6 +126,13 @@ func (r *TransactionRepository) ListByPeriod(ctx context.Context, userID int64, 
 		return nil, fmt.Errorf("select transactions by period: %w", err)
 	}
 	return scanTransactions(rows, userID)
+}
+
+func nullIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 
 func scanTransactions(rows *sql.Rows, userID int64) ([]domain.Transaction, error) {

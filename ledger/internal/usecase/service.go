@@ -18,7 +18,7 @@ type TransactionRepository interface {
 	// с параллельными вызовами) считает траты за месяц даты транзакции, вызывает check
 	// и не сохраняет транзакцию, если check вернул ошибку.
 	Add(ctx context.Context, tx *domain.Transaction, check func(b domain.Budget, monthSpent int64) error) error
-	List(ctx context.Context, userID int64) ([]domain.Transaction, error)
+	List(ctx context.Context, userID int64, f domain.TransactionFilter) ([]domain.Transaction, error)
 	ListByPeriod(ctx context.Context, userID int64, from, to string) ([]domain.Transaction, error)
 	SummaryByCategory(ctx context.Context, userID int64, from, to string) (map[string]int64, error)
 }

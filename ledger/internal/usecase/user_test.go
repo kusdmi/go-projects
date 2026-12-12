@@ -17,7 +17,7 @@ func TestReadMethodsRequireUser(t *testing.T) {
 		name string
 		call func() error
 	}{
-		{"list transactions", func() error { _, err := svc.ListTransactions(ctx, 0); return err }},
+		{"list transactions", func() error { _, err := svc.ListTransactions(ctx, 0, domain.TransactionFilter{}); return err }},
 		{"list budgets", func() error { _, err := svc.ListBudgets(ctx, 0); return err }},
 		{"report summary", func() error { _, err := svc.GetReportSummary(ctx, -1, "2025-09-01", "2025-09-30"); return err }},
 	}

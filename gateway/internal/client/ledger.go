@@ -28,6 +28,13 @@ type Budget struct {
 	Limit    int64
 }
 
+// TransactionFilter — необязательные фильтры списка транзакций, пустое поле — без ограничения.
+type TransactionFilter struct {
+	From     string
+	To       string
+	Category string
+}
+
 // CategorySummary — траты по категории за период. Limit и Percent заполнены, если HasBudget.
 type CategorySummary struct {
 	Category  string
@@ -85,8 +92,13 @@ func (l *Ledger) CreateTransaction(ctx context.Context, userID int64, tx Transac
 	return transactionFromProto(resp.GetTransaction()), nil
 }
 
-func (l *Ledger) ListTransactions(ctx context.Context, userID int64) ([]Transaction, error) {
-	resp, err := l.api.ListTransactions(ctx, &ledgerv1.ListTransactionsRequest{UserId: userID})
+func (l *Ledger) ListTransactions(ctx context.Context, userID int64, f TransactionFilter) ([]Transaction, error) {
+	resp, err := l.api.ListTransactions(ctx, &ledgerv1.ListTransactionsRequest{
+		UserId:   userID,
+		From:     f.From,
+		To:       f.To,
+		Category: f.Category,
+	})
 	if err != nil {
 		return nil, err
 	}

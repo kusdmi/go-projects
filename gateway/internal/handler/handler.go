@@ -15,7 +15,7 @@ import (
 // Ledger — операции сервиса Ledger, которые нужны HTTP-хендлерам.
 type Ledger interface {
 	CreateTransaction(ctx context.Context, userID int64, tx client.Transaction) (client.Transaction, error)
-	ListTransactions(ctx context.Context, userID int64) ([]client.Transaction, error)
+	ListTransactions(ctx context.Context, userID int64, f client.TransactionFilter) ([]client.Transaction, error)
 	SetBudget(ctx context.Context, userID int64, b client.Budget) (client.Budget, error)
 	ListBudgets(ctx context.Context, userID int64) ([]client.Budget, error)
 	GetReportSummary(ctx context.Context, userID int64, from, to string) (client.Report, error)
