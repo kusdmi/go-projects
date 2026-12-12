@@ -18,5 +18,5 @@ func NewRouter(l Ledger) http.Handler {
 	mux.HandleFunc("GET /api/budgets", h.ListBudgets)
 	mux.HandleFunc("GET /api/reports/summary", h.GetReportSummary)
 
-	return middleware.Logging(mux)
+	return middleware.Logging(middleware.Recover(mux))
 }
