@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -18,18 +19,80 @@ func NewTransactionRepository(db *sql.DB) *TransactionRepository {
 }
 
 // Add сохраняет транзакцию и записывает в tx сгенерированные в БД ID и время создания.
-func (r *TransactionRepository) Add(ctx context.Context, tx *domain.Transaction) error {
+// Если у категории есть бюджет, его строка блокируется (SELECT ... FOR UPDATE) до конца
+// транзакции БД, и перед вставкой вызывается check с бюджетом и тратами за календарный месяц
+// даты транзакции. Параллельный запрос по той же категории ждёт блокировку и считает траты
+// уже с учётом этой записи, поэтому вместе они лимит не превысят.
+func (r *TransactionRepository) Add(ctx context.Context, tx *domain.Transaction, check func(b domain.Budget, monthSpent int64) error) error {
+	dbTx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer dbTx.Rollback()
+
+	budget, found, err := lockBudget(ctx, dbTx, tx.UserID, tx.Category)
+	if err != nil {
+		return err
+	}
+	if found {
+		spent, err := monthSpent(ctx, dbTx, tx.UserID, tx.Category, tx.Date)
+		if err != nil {
+			return err
+		}
+		if err := check(budget, spent); err != nil {
+			return err
+		}
+	}
+
 	query := `
 		INSERT INTO expenses (user_id, amount, category, description, date)
 		VALUES ($1, $2::numeric / 100, $3, $4, $5)
 		RETURNING id, created_at
 	`
-	err := r.db.QueryRowContext(ctx, query, tx.UserID, tx.Amount, tx.Category, tx.Description, tx.Date).
+	err = dbTx.QueryRowContext(ctx, query, tx.UserID, tx.Amount, tx.Category, tx.Description, tx.Date).
 		Scan(&tx.ID, &tx.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("insert transaction: %w", err)
 	}
+
+	if err := dbTx.Commit(); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
 	return nil
+}
+
+func lockBudget(ctx context.Context, dbTx *sql.Tx, userID int64, category string) (domain.Budget, bool, error) {
+	b := domain.Budget{UserID: userID}
+	query := `
+		SELECT category, (limit_amount * 100)::bigint
+		FROM budgets
+		WHERE user_id = $1 AND category = $2
+		FOR UPDATE
+	`
+	err := dbTx.QueryRowContext(ctx, query, userID, category).Scan(&b.Category, &b.Limit)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Budget{}, false, nil
+	}
+	if err != nil {
+		return domain.Budget{}, false, fmt.Errorf("lock budget: %w", err)
+	}
+	return b, true, nil
+}
+
+// monthSpent возвращает траты пользователя по категории за календарный месяц даты date в копейках.
+func monthSpent(ctx context.Context, dbTx *sql.Tx, userID int64, category, date string) (int64, error) {
+	var spent int64
+	query := `
+		SELECT COALESCE((SUM(amount) * 100)::bigint, 0)
+		FROM expenses
+		WHERE user_id = $1 AND category = $2
+		  AND date >= date_trunc('month', $3::date)
+		  AND date < date_trunc('month', $3::date) + interval '1 month'
+	`
+	if err := dbTx.QueryRowContext(ctx, query, userID, category, date).Scan(&spent); err != nil {
+		return 0, fmt.Errorf("sum month spending: %w", err)
+	}
+	return spent, nil
 }
 
 func (r *TransactionRepository) List(ctx context.Context, userID int64) ([]domain.Transaction, error) {
@@ -58,20 +121,6 @@ func (r *TransactionRepository) List(ctx context.Context, userID int64) ([]domai
 		txs = append(txs, tx)
 	}
 	return txs, rows.Err()
-}
-
-// CategorySpent возвращает сумму трат пользователя по категории в копейках.
-func (r *TransactionRepository) CategorySpent(ctx context.Context, userID int64, category string) (int64, error) {
-	var spent int64
-	query := `
-		SELECT COALESCE((SUM(amount) * 100)::bigint, 0)
-		FROM expenses
-		WHERE user_id = $1 AND category = $2
-	`
-	if err := r.db.QueryRowContext(ctx, query, userID, category).Scan(&spent); err != nil {
-		return 0, fmt.Errorf("sum category spending: %w", err)
-	}
-	return spent, nil
 }
 
 // SummaryByCategory возвращает траты пользователя по категориям за период [from, to] в копейках.

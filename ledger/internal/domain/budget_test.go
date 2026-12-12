@@ -36,3 +36,30 @@ func TestBudgetValidate(t *testing.T) {
 		})
 	}
 }
+
+func TestBudgetCheckSpending(t *testing.T) {
+	t.Parallel()
+
+	b := Budget{UserID: 1, Category: "food", Limit: 100000}
+	tests := []struct {
+		name       string
+		monthSpent int64
+		amount     int64
+		wantErr    bool
+	}{
+		{"nothing spent", 0, 50000, false},
+		{"exactly the limit", 60000, 40000, false},
+		{"one kopeck over", 60000, 40001, true},
+		{"already over", 120000, 1, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := b.CheckSpending(tt.monthSpent, tt.amount)
+			if tt.wantErr != errors.Is(err, ErrBudgetExceeded) {
+				t.Errorf("CheckSpending(%d, %d) error = %v, wantErr %v", tt.monthSpent, tt.amount, err, tt.wantErr)
+			}
+		})
+	}
+}

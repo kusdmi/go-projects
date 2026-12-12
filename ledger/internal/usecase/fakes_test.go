@@ -41,11 +41,31 @@ func (f *fakeBudgets) List(_ context.Context, userID int64) ([]domain.Budget, er
 
 type fakeTransactions struct {
 	items        []domain.Transaction
+	budgets      []domain.Budget
+	addErr       error
 	summary      map[string]int64
 	summaryCalls int
 }
 
-func (f *fakeTransactions) Add(_ context.Context, tx *domain.Transaction) error {
+// Add повторяет контракт репозитория: проверка бюджета по тратам за месяц даты транзакции.
+func (f *fakeTransactions) Add(_ context.Context, tx *domain.Transaction, check func(domain.Budget, int64) error) error {
+	if f.addErr != nil {
+		return f.addErr
+	}
+	for _, b := range f.budgets {
+		if b.UserID != tx.UserID || b.Category != tx.Category {
+			continue
+		}
+		var spent int64
+		for _, old := range f.items {
+			if old.UserID == tx.UserID && old.Category == tx.Category && old.Date[:7] == tx.Date[:7] {
+				spent += old.Amount
+			}
+		}
+		if err := check(b, spent); err != nil {
+			return err
+		}
+	}
 	tx.ID = int64(len(f.items) + 1)
 	f.items = append(f.items, *tx)
 	return nil
@@ -59,16 +79,6 @@ func (f *fakeTransactions) List(_ context.Context, userID int64) ([]domain.Trans
 		}
 	}
 	return res, nil
-}
-
-func (f *fakeTransactions) CategorySpent(_ context.Context, userID int64, category string) (int64, error) {
-	var spent int64
-	for _, tx := range f.items {
-		if tx.UserID == userID && tx.Category == category {
-			spent += tx.Amount
-		}
-	}
-	return spent, nil
 }
 
 func (f *fakeTransactions) SummaryByCategory(context.Context, int64, string, string) (map[string]int64, error) {

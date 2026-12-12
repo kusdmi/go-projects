@@ -97,7 +97,7 @@ func TestTransactionRepository(t *testing.T) {
 		{UserID: 2, Amount: 99900, Category: "food", Date: "2025-09-15"},
 	}
 	for i := range txs {
-		if err := repo.Add(ctx, &txs[i]); err != nil {
+		if err := repo.Add(ctx, &txs[i], noCheck); err != nil {
 			t.Fatalf("add transaction: %v", err)
 		}
 		if txs[i].ID == 0 || txs[i].CreatedAt.IsZero() {
@@ -114,14 +114,6 @@ func TestTransactionRepository(t *testing.T) {
 	}
 	if last := list[len(list)-1]; last.Amount != 150050 || last.Date != "2025-09-10" || last.Description != "lunch" {
 		t.Errorf("unexpected oldest transaction: %+v", last)
-	}
-
-	spent, err := repo.CategorySpent(ctx, 1, "food")
-	if err != nil {
-		t.Fatalf("category spent: %v", err)
-	}
-	if spent != 200000 {
-		t.Errorf("expected food spent 200000, got %d", spent)
 	}
 
 	summary, err := repo.SummaryByCategory(ctx, 1, "2025-09-01", "2025-09-30")

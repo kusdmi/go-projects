@@ -14,9 +14,11 @@ type BudgetRepository interface {
 }
 
 type TransactionRepository interface {
-	Add(ctx context.Context, tx *domain.Transaction) error
+	// Add сохраняет транзакцию. Если у категории есть бюджет, Add атомарно (без гонок
+	// с параллельными вызовами) считает траты за месяц даты транзакции, вызывает check
+	// и не сохраняет транзакцию, если check вернул ошибку.
+	Add(ctx context.Context, tx *domain.Transaction, check func(b domain.Budget, monthSpent int64) error) error
 	List(ctx context.Context, userID int64) ([]domain.Transaction, error)
-	CategorySpent(ctx context.Context, userID int64, category string) (int64, error)
 	SummaryByCategory(ctx context.Context, userID int64, from, to string) (map[string]int64, error)
 }
 

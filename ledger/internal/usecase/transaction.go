@@ -8,7 +8,8 @@ import (
 	"example.com/finance/ledger/internal/domain"
 )
 
-// AddTransaction сохраняет транзакцию, если она не превышает бюджет категории.
+// AddTransaction сохраняет транзакцию, если вместе с ней траты за календарный месяц
+// не превысят бюджет категории. Если бюджета нет, транзакция сохраняется без проверки.
 // В tx записываются нормализованная категория и сгенерированные в БД ID и время создания.
 func (s *Service) AddTransaction(ctx context.Context, tx *domain.Transaction) error {
 	tx.Category = domain.NormalizeCategory(tx.Category)
@@ -16,23 +17,13 @@ func (s *Service) AddTransaction(ctx context.Context, tx *domain.Transaction) er
 		return err
 	}
 
-	budget, err := s.budgets.Get(ctx, tx.UserID, tx.Category)
-	switch {
-	case err == nil:
-		spent, err := s.transactions.CategorySpent(ctx, tx.UserID, tx.Category)
-		if err != nil {
-			return fmt.Errorf("add transaction: %w", err)
-		}
-		if spent+tx.Amount > budget.Limit {
-			return fmt.Errorf("%w for category %q: limit=%s, would be=%s",
-				domain.ErrBudgetExceeded, budget.Category,
-				domain.FormatAmount(budget.Limit), domain.FormatAmount(spent+tx.Amount))
-		}
-	case !errors.Is(err, domain.ErrBudgetNotFound):
-		return fmt.Errorf("add transaction: check budget: %w", err)
+	check := func(b domain.Budget, monthSpent int64) error {
+		return b.CheckSpending(monthSpent, tx.Amount)
 	}
-
-	if err := s.transactions.Add(ctx, tx); err != nil {
+	if err := s.transactions.Add(ctx, tx, check); err != nil {
+		if errors.Is(err, domain.ErrBudgetExceeded) {
+			return err
+		}
 		return fmt.Errorf("add transaction: %w", err)
 	}
 	return nil

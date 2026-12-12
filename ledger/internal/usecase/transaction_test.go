@@ -27,14 +27,14 @@ func TestAddTransaction(t *testing.T) {
 		{
 			name:      "within budget",
 			budgets:   []domain.Budget{food},
-			existing:  []domain.Transaction{{UserID: 1, Amount: 150000, Category: "food"}},
+			existing:  []domain.Transaction{{UserID: 1, Amount: 150000, Category: "food", Date: "2025-09-01"}},
 			tx:        domain.Transaction{UserID: 1, Amount: 350000, Category: "food", Date: "2025-09-10"},
 			wantSaved: 2,
 		},
 		{
 			name:      "budget exceeded",
 			budgets:   []domain.Budget{food},
-			existing:  []domain.Transaction{{UserID: 1, Amount: 150000, Category: "food"}},
+			existing:  []domain.Transaction{{UserID: 1, Amount: 150000, Category: "food", Date: "2025-09-01"}},
 			tx:        domain.Transaction{UserID: 1, Amount: 350001, Category: "food", Date: "2025-09-11"},
 			wantErr:   domain.ErrBudgetExceeded,
 			wantSaved: 1,
@@ -42,8 +42,23 @@ func TestAddTransaction(t *testing.T) {
 		{
 			name:      "category is normalized before budget check",
 			budgets:   []domain.Budget{food},
-			existing:  []domain.Transaction{{UserID: 1, Amount: 450000, Category: "food"}},
+			existing:  []domain.Transaction{{UserID: 1, Amount: 450000, Category: "food", Date: "2025-09-01"}},
 			tx:        domain.Transaction{UserID: 1, Amount: 100000, Category: "  Food ", Date: "2025-09-11"},
+			wantErr:   domain.ErrBudgetExceeded,
+			wantSaved: 1,
+		},
+		{
+			name:      "spending of previous month is not counted",
+			budgets:   []domain.Budget{food},
+			existing:  []domain.Transaction{{UserID: 1, Amount: 450000, Category: "food", Date: "2025-08-31"}},
+			tx:        domain.Transaction{UserID: 1, Amount: 100000, Category: "food", Date: "2025-09-01"},
+			wantSaved: 2,
+		},
+		{
+			name:      "spending later in the same month is counted",
+			budgets:   []domain.Budget{food},
+			existing:  []domain.Transaction{{UserID: 1, Amount: 450000, Category: "food", Date: "2025-09-30"}},
+			tx:        domain.Transaction{UserID: 1, Amount: 100000, Category: "food", Date: "2025-09-01"},
 			wantErr:   domain.ErrBudgetExceeded,
 			wantSaved: 1,
 		},
@@ -62,7 +77,7 @@ func TestAddTransaction(t *testing.T) {
 		{
 			name:      "other user spending is ignored",
 			budgets:   []domain.Budget{food},
-			existing:  []domain.Transaction{{UserID: 2, Amount: 450000, Category: "food"}},
+			existing:  []domain.Transaction{{UserID: 2, Amount: 450000, Category: "food", Date: "2025-09-01"}},
 			tx:        domain.Transaction{UserID: 1, Amount: 100000, Category: "food", Date: "2025-09-11"},
 			wantSaved: 2,
 		},
@@ -70,8 +85,8 @@ func TestAddTransaction(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			txs := &fakeTransactions{items: tt.existing}
-			svc := New(&fakeBudgets{items: tt.budgets}, txs, &fakeCache{}, 0)
+			txs := &fakeTransactions{items: tt.existing, budgets: tt.budgets}
+			svc := New(&fakeBudgets{}, txs, &fakeCache{}, 0)
 
 			err := svc.AddTransaction(context.Background(), &tt.tx)
 			if !errors.Is(err, tt.wantErr) {
@@ -92,7 +107,7 @@ func TestAddTransactionInvalid(t *testing.T) {
 		name string
 		tx   domain.Transaction
 	}{
-		{"negative amount", domain.Transaction{UserID: 1, Amount: -1000, Category: "food"}},
+		{"negative amount", domain.Transaction{UserID: 1, Amount: -1000, Category: "food", Date: "2025-09-01"}},
 		{"no user", domain.Transaction{Amount: 1000, Category: "food", Date: "2025-09-10"}},
 		{"blank category", domain.Transaction{UserID: 1, Amount: 1000, Category: "  ", Date: "2025-09-10"}},
 		{"no date", domain.Transaction{UserID: 1, Amount: 1000, Category: "food"}},
@@ -113,9 +128,9 @@ func TestAddTransactionInvalid(t *testing.T) {
 	}
 }
 
-func TestAddTransactionBudgetLookupError(t *testing.T) {
+func TestAddTransactionRepositoryError(t *testing.T) {
 	dbErr := errors.New("connection refused")
-	svc := New(&fakeBudgets{err: dbErr}, &fakeTransactions{}, &fakeCache{}, 0)
+	svc := New(&fakeBudgets{}, &fakeTransactions{addErr: dbErr}, &fakeCache{}, 0)
 
 	err := svc.AddTransaction(context.Background(), &domain.Transaction{UserID: 1, Amount: 1000, Category: "food", Date: "2025-09-10"})
 	if !errors.Is(err, dbErr) {
