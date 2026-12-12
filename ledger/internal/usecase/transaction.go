@@ -12,6 +12,15 @@ import (
 // не превысят бюджет категории. Если бюджета нет, транзакция сохраняется без проверки.
 // В tx записываются нормализованная категория и сгенерированные в БД ID и время создания.
 func (s *Service) AddTransaction(ctx context.Context, tx *domain.Transaction) error {
+	if err := s.saveTransaction(ctx, tx); err != nil {
+		return err
+	}
+	s.invalidateReports(ctx, tx.UserID)
+	return nil
+}
+
+// saveTransaction — AddTransaction без сброса кеша отчётов: импорт сбрасывает его один раз на весь файл.
+func (s *Service) saveTransaction(ctx context.Context, tx *domain.Transaction) error {
 	tx.Category = domain.NormalizeCategory(tx.Category)
 	if err := tx.Validate(); err != nil {
 		return err
@@ -26,7 +35,6 @@ func (s *Service) AddTransaction(ctx context.Context, tx *domain.Transaction) er
 		}
 		return fmt.Errorf("add transaction: %w", err)
 	}
-	s.invalidateReports(ctx, tx.UserID)
 	return nil
 }
 

@@ -19,6 +19,7 @@ type Ledger interface {
 	ListBudgets(ctx context.Context, userID int64) ([]domain.Budget, error)
 	GetReportSummary(ctx context.Context, userID int64, from, to string) (domain.Report, error)
 	ExportTransactions(ctx context.Context, userID int64, from, to string) ([]byte, error)
+	ImportTransactions(ctx context.Context, userID int64, data []byte) (domain.ImportResult, error)
 }
 
 // NewServer создаёт gRPC-сервер с зарегистрированным LedgerService.
@@ -122,6 +123,24 @@ func (h *Handler) ExportTransactions(ctx context.Context, req *ledgerv1.ExportTr
 		return nil, toStatus(ctx, err)
 	}
 	return &ledgerv1.ExportTransactionsResponse{Csv: data}, nil
+}
+
+func (h *Handler) ImportTransactions(ctx context.Context, req *ledgerv1.ImportTransactionsRequest) (*ledgerv1.ImportTransactionsResponse, error) {
+	res, err := h.ledger.ImportTransactions(ctx, req.GetUserId(), req.GetCsv())
+	if err != nil {
+		return nil, toStatus(ctx, err)
+	}
+
+	resp := &ledgerv1.ImportTransactionsResponse{
+		Total:    int32(res.Total),
+		Imported: int32(res.Imported),
+		Failed:   int32(res.Failed()),
+		Errors:   make([]*ledgerv1.ImportError, 0, len(res.Errors)),
+	}
+	for _, e := range res.Errors {
+		resp.Errors = append(resp.Errors, &ledgerv1.ImportError{Line: int32(e.Line), Error: e.Message})
+	}
+	return resp, nil
 }
 
 func transactionToProto(tx domain.Transaction) *ledgerv1.Transaction {

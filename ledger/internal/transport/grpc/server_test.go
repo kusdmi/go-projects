@@ -20,6 +20,9 @@ type fakeLedger struct {
 	added   []domain.Transaction
 	budgets []domain.Budget
 	filter  domain.TransactionFilter
+
+	importUserID int64
+	importData   []byte
 }
 
 func (f *fakeLedger) AddTransaction(_ context.Context, tx *domain.Transaction) error {
@@ -62,6 +65,15 @@ func (f *fakeLedger) ExportTransactions(context.Context, int64, string, string) 
 		return nil, f.err
 	}
 	return []byte("date,amount,category,description\n"), nil
+}
+
+func (f *fakeLedger) ImportTransactions(_ context.Context, userID int64, data []byte) (domain.ImportResult, error) {
+	if f.err != nil {
+		return domain.ImportResult{}, f.err
+	}
+	f.importUserID = userID
+	f.importData = data
+	return domain.ImportResult{Total: 3, Imported: 2, Errors: []domain.ImportError{{Line: 3, Message: "invalid date"}}}, nil
 }
 
 func TestCreateTransaction(t *testing.T) {
@@ -192,6 +204,32 @@ func TestExportTransactions(t *testing.T) {
 
 	h = NewHandler(&fakeLedger{err: &domain.ValidationError{Message: "from must not be after to"}})
 	_, err = h.ExportTransactions(context.Background(), &ledgerv1.ExportTransactionsRequest{UserId: 1})
+	if status.Code(err) != codes.InvalidArgument {
+		t.Errorf("expected InvalidArgument, got %v", err)
+	}
+}
+
+func TestImportTransactions(t *testing.T) {
+	fake := &fakeLedger{}
+	h := NewHandler(fake)
+
+	data := []byte("date,amount,category,description\n")
+	resp, err := h.ImportTransactions(context.Background(), &ledgerv1.ImportTransactionsRequest{UserId: 1, Csv: data})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if fake.importUserID != 1 || string(fake.importData) != string(data) {
+		t.Errorf("expected csv of user 1 to be passed to usecase, got user %d, data %q", fake.importUserID, fake.importData)
+	}
+	if resp.GetTotal() != 3 || resp.GetImported() != 2 || resp.GetFailed() != 1 {
+		t.Errorf("unexpected counters: %v", resp)
+	}
+	if errs := resp.GetErrors(); len(errs) != 1 || errs[0].GetLine() != 3 || errs[0].GetError() != "invalid date" {
+		t.Errorf("unexpected errors: %v", errs)
+	}
+
+	h = NewHandler(&fakeLedger{err: &domain.ValidationError{Message: "csv file is empty"}})
+	_, err = h.ImportTransactions(context.Background(), &ledgerv1.ImportTransactionsRequest{UserId: 1})
 	if status.Code(err) != codes.InvalidArgument {
 		t.Errorf("expected InvalidArgument, got %v", err)
 	}
