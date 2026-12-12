@@ -145,6 +145,15 @@ func (l *Ledger) GetReportSummary(ctx context.Context, userID int64, from, to st
 	return report, nil
 }
 
+// ExportTransactions возвращает транзакции за период в CSV.
+func (l *Ledger) ExportTransactions(ctx context.Context, userID int64, from, to string) ([]byte, error) {
+	resp, err := l.api.ExportTransactions(ctx, &ledgerv1.ExportTransactionsRequest{UserId: userID, From: from, To: to})
+	if err != nil {
+		return nil, err
+	}
+	return resp.GetCsv(), nil
+}
+
 func transactionFromProto(tx *ledgerv1.Transaction) Transaction {
 	return Transaction{
 		ID:          tx.GetId(),

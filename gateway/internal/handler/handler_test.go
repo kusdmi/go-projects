@@ -58,6 +58,14 @@ func (f *fakeLedger) GetReportSummary(_ context.Context, _ int64, from, to strin
 	}}, nil
 }
 
+func (f *fakeLedger) ExportTransactions(_ context.Context, userID int64, from, to string) ([]byte, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	f.userIDs = append(f.userIDs, userID)
+	return []byte("date,amount,category,description\n2025-09-10,450.50,food,lunch\n"), nil
+}
+
 func doRequest(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
@@ -374,4 +382,50 @@ func TestBodyTooLarge(t *testing.T) {
 		t.Errorf("expected status 400, got %d", w.Code)
 	}
 	assertError(t, w, "validation_error")
+}
+
+func TestExportTransactions(t *testing.T) {
+	fake := &fakeLedger{}
+	w := doRequest(t, NewRouter(fake), http.MethodGet, "/api/transactions/export.csv?from=2025-09-01&to=2025-09-30", "")
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", w.Code)
+	}
+	if ct := w.Header().Get("Content-Type"); ct != "text/csv; charset=utf-8" {
+		t.Errorf("unexpected Content-Type %q", ct)
+	}
+	if cd := w.Header().Get("Content-Disposition"); cd != `attachment; filename="transactions_2025-09-01_2025-09-30.csv"` {
+		t.Errorf("unexpected Content-Disposition %q", cd)
+	}
+	if body := w.Body.String(); body != "date,amount,category,description\n2025-09-10,450.50,food,lunch\n" {
+		t.Errorf("unexpected body %q", body)
+	}
+	if len(fake.userIDs) != 1 || fake.userIDs[0] != defaultUserID {
+		t.Errorf("expected export for default user, got %v", fake.userIDs)
+	}
+}
+
+func TestExportTransactionsErrors(t *testing.T) {
+	tests := []struct {
+		name       string
+		query      string
+		fake       *fakeLedger
+		wantStatus int
+		wantCode   string
+	}{
+		{"no period", "", &fakeLedger{}, http.StatusBadRequest, "validation_error"},
+		{"from after to", "?from=2025-09-30&to=2025-09-01", &fakeLedger{}, http.StatusBadRequest, "validation_error"},
+		{"ledger unavailable", "?from=2025-09-01&to=2025-09-30",
+			&fakeLedger{listErr: status.Error(codes.Unavailable, "connection refused")}, http.StatusServiceUnavailable, "unavailable"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := doRequest(t, NewRouter(tt.fake), http.MethodGet, "/api/transactions/export.csv"+tt.query, "")
+			if w.Code != tt.wantStatus {
+				t.Errorf("expected status %d, got %d", tt.wantStatus, w.Code)
+			}
+			assertError(t, w, tt.wantCode)
+		})
+	}
 }

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"fmt"
 	"net/http"
 
 	"example.com/finance/gateway/internal/httperr"
@@ -37,4 +38,23 @@ func (h *Handler) ListTransactions(w http.ResponseWriter, r *http.Request) {
 		res = append(res, newTransactionResponse(tx))
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// ExportTransactions отдаёт транзакции за период файлом CSV.
+func (h *Handler) ExportTransactions(w http.ResponseWriter, r *http.Request) {
+	from, to, ok := period(w, r)
+	if !ok {
+		return
+	}
+
+	data, err := h.ledger.ExportTransactions(r.Context(), userID(r), from, to)
+	if err != nil {
+		httperr.WriteGRPC(w, r, err)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="transactions_%s_%s.csv"`, from, to))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }

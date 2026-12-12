@@ -116,6 +116,14 @@ func TestTransactionRepository(t *testing.T) {
 		t.Errorf("unexpected oldest transaction: %+v", last)
 	}
 
+	period, err := repo.ListByPeriod(ctx, 1, "2025-09-01", "2025-09-30")
+	if err != nil {
+		t.Fatalf("list by period: %v", err)
+	}
+	if len(period) != 2 || period[0].Date != "2025-09-10" || period[1].Date != "2025-09-20" {
+		t.Errorf("expected two september transactions of user 1 in date order, got %+v", period)
+	}
+
 	summary, err := repo.SummaryByCategory(ctx, 1, "2025-09-01", "2025-09-30")
 	if err != nil {
 		t.Fatalf("summary: %v", err)

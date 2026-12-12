@@ -106,6 +106,25 @@ func (r *TransactionRepository) List(ctx context.Context, userID int64) ([]domai
 	if err != nil {
 		return nil, fmt.Errorf("select transactions: %w", err)
 	}
+	return scanTransactions(rows, userID)
+}
+
+// ListByPeriod возвращает транзакции пользователя за период [from, to] в порядке дат.
+func (r *TransactionRepository) ListByPeriod(ctx context.Context, userID int64, from, to string) ([]domain.Transaction, error) {
+	query := `
+		SELECT id, (amount * 100)::bigint, category, description, date, created_at
+		FROM expenses
+		WHERE user_id = $1 AND date BETWEEN $2 AND $3
+		ORDER BY date, id
+	`
+	rows, err := r.db.QueryContext(ctx, query, userID, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("select transactions by period: %w", err)
+	}
+	return scanTransactions(rows, userID)
+}
+
+func scanTransactions(rows *sql.Rows, userID int64) ([]domain.Transaction, error) {
 	defer rows.Close()
 
 	var txs []domain.Transaction

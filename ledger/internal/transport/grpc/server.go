@@ -18,6 +18,7 @@ type Ledger interface {
 	SetBudget(ctx context.Context, b domain.Budget) (domain.Budget, error)
 	ListBudgets(ctx context.Context, userID int64) ([]domain.Budget, error)
 	GetReportSummary(ctx context.Context, userID int64, from, to string) (domain.Report, error)
+	ExportTransactions(ctx context.Context, userID int64, from, to string) ([]byte, error)
 }
 
 // NewServer создаёт gRPC-сервер с зарегистрированным LedgerService.
@@ -111,6 +112,14 @@ func (h *Handler) GetReportSummary(ctx context.Context, req *ledgerv1.GetReportS
 		})
 	}
 	return res, nil
+}
+
+func (h *Handler) ExportTransactions(ctx context.Context, req *ledgerv1.ExportTransactionsRequest) (*ledgerv1.ExportTransactionsResponse, error) {
+	data, err := h.ledger.ExportTransactions(ctx, req.GetUserId(), req.GetFrom(), req.GetTo())
+	if err != nil {
+		return nil, toStatus(ctx, err)
+	}
+	return &ledgerv1.ExportTransactionsResponse{Csv: data}, nil
 }
 
 func transactionToProto(tx domain.Transaction) *ledgerv1.Transaction {

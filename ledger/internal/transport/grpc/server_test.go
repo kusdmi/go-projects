@@ -55,6 +55,13 @@ func (f *fakeLedger) GetReportSummary(_ context.Context, _ int64, from, to strin
 	}}, f.err
 }
 
+func (f *fakeLedger) ExportTransactions(context.Context, int64, string, string) ([]byte, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return []byte("date,amount,category,description\n"), nil
+}
+
 func TestCreateTransaction(t *testing.T) {
 	fake := &fakeLedger{}
 	h := NewHandler(fake)
@@ -149,6 +156,26 @@ func TestGetReportSummary(t *testing.T) {
 	}
 	if c := cats[1]; c.GetCategory() != "taxi" || c.GetHasBudget() || c.GetLimit() != 0 {
 		t.Errorf("unexpected taxi summary: %v", c)
+	}
+}
+
+func TestExportTransactions(t *testing.T) {
+	h := NewHandler(&fakeLedger{})
+
+	resp, err := h.ExportTransactions(context.Background(), &ledgerv1.ExportTransactionsRequest{
+		UserId: 1, From: "2025-09-01", To: "2025-09-30",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if string(resp.GetCsv()) != "date,amount,category,description\n" {
+		t.Errorf("unexpected csv: %q", resp.GetCsv())
+	}
+
+	h = NewHandler(&fakeLedger{err: &domain.ValidationError{Message: "from must not be after to"}})
+	_, err = h.ExportTransactions(context.Background(), &ledgerv1.ExportTransactionsRequest{UserId: 1})
+	if status.Code(err) != codes.InvalidArgument {
+		t.Errorf("expected InvalidArgument, got %v", err)
 	}
 }
 

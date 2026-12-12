@@ -19,6 +19,7 @@ type Ledger interface {
 	SetBudget(ctx context.Context, userID int64, b client.Budget) (client.Budget, error)
 	ListBudgets(ctx context.Context, userID int64) ([]client.Budget, error)
 	GetReportSummary(ctx context.Context, userID int64, from, to string) (client.Report, error)
+	ExportTransactions(ctx context.Context, userID int64, from, to string) ([]byte, error)
 }
 
 // Пока в Gateway нет авторизации, все запросы выполняются от одного пользователя.

@@ -81,6 +81,16 @@ func (f *fakeTransactions) List(_ context.Context, userID int64) ([]domain.Trans
 	return res, nil
 }
 
+func (f *fakeTransactions) ListByPeriod(_ context.Context, userID int64, from, to string) ([]domain.Transaction, error) {
+	var res []domain.Transaction
+	for _, tx := range f.items {
+		if tx.UserID == userID && tx.Date >= from && tx.Date <= to {
+			res = append(res, tx)
+		}
+	}
+	return res, f.addErr
+}
+
 func (f *fakeTransactions) SummaryByCategory(context.Context, int64, string, string) (map[string]int64, error) {
 	f.summaryCalls++
 	return f.summary, nil

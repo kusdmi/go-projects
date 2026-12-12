@@ -14,6 +14,8 @@ service LedgerService {
   rpc SetBudget(SetBudgetRequest) returns (SetBudgetResponse);
   rpc ListBudgets(ListBudgetsRequest) returns (ListBudgetsResponse);
   rpc GetReportSummary(GetReportSummaryRequest) returns (GetReportSummaryResponse);
+  // Транзакции за период одним CSV-файлом: колонки date,amount,category,description.
+  rpc ExportTransactions(ExportTransactionsRequest) returns (ExportTransactionsResponse);
 }
 
 message Transaction {
@@ -93,4 +95,14 @@ message GetReportSummaryResponse {
   string to = 3;
   repeated CategorySummary categories = 4;
   int64 total = 5;
+}
+
+message ExportTransactionsRequest {
+  int64 user_id = 1;
+  string from = 2;
+  string to = 3;
+}
+
+message ExportTransactionsResponse {
+  bytes csv = 1;
 }

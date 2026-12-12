@@ -57,6 +57,11 @@ func (s *fakeServer) GetReportSummary(_ context.Context, req *ledgerv1.GetReport
 	}}, nil
 }
 
+func (s *fakeServer) ExportTransactions(_ context.Context, req *ledgerv1.ExportTransactionsRequest) (*ledgerv1.ExportTransactionsResponse, error) {
+	s.lastUserID = req.GetUserId()
+	return &ledgerv1.ExportTransactionsResponse{Csv: []byte("date,amount,category,description\n")}, nil
+}
+
 // newTestLedger поднимает fakeServer в памяти через bufconn и возвращает клиент к нему.
 func newTestLedger(t *testing.T, srv ledgerv1.LedgerServiceServer) *Ledger {
 	t.Helper()
@@ -174,5 +179,18 @@ func TestGetReportSummary(t *testing.T) {
 	}}
 	if srv.lastUserID != 3 || !reflect.DeepEqual(report, want) {
 		t.Errorf("unexpected report for user %d: %+v", srv.lastUserID, report)
+	}
+}
+
+func TestExportTransactions(t *testing.T) {
+	srv := &fakeServer{}
+	l := newTestLedger(t, srv)
+
+	data, err := l.ExportTransactions(context.Background(), 5, "2025-09-01", "2025-09-30")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if srv.lastUserID != 5 || string(data) != "date,amount,category,description\n" {
+		t.Errorf("unexpected export for user %d: %q", srv.lastUserID, data)
 	}
 }
