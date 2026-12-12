@@ -1,0 +1,28 @@
+package domain
+
+import "testing"
+
+func TestTransactionValidate(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		tx      Transaction
+		wantErr bool
+	}{
+		{"valid", Transaction{Amount: 100, Category: "food"}, false},
+		{"zero amount", Transaction{Amount: 0, Category: "food"}, true},
+		{"negative amount", Transaction{Amount: -10, Category: "food"}, true},
+		{"empty category", Transaction{Amount: 100, Category: ""}, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := tt.tx.Validate()
+			if (err != nil) != tt.wantErr {
+				t.Errorf("Transaction.Validate() error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
