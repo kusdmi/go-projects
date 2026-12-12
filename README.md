@@ -11,6 +11,20 @@
 - **auth** — отдельный процесс, gRPC-сервер регистрации и входа: хранит пользователей в PostgreSQL, выдаёт JWT.
 - **api** — общий модуль с protobuf-описанием сервисов Ledger и Auth и сгенерированным Go-кодом, его импортируют все сервисы.
 
+```
+Google Таблицы (Apps Script), curl
+        │ HTTP + JWT
+        ▼
+     gateway ──gRPC──► auth ───► PostgreSQL (users)
+        │
+        └─────gRPC──► ledger ──► PostgreSQL (budgets, expenses)
+                          └────► Redis (кеш отчётов и бюджетов)
+```
+
+Сервисы разделены по слоям чистой архитектуры: `domain` (сущности и правила) ни от чего не зависит, `usecase`
+(бизнес-логика) зависит только от `domain` и своих интерфейсов репозиториев и кеша, а `repository`, `cache`
+и `transport` реализуют эти интерфейсы. Всё собирается в `cmd/main.go` каждого сервиса.
+
 У каждого модуля собственный `go.mod`, локально они связаны через `go.work`, а в `go.mod` сервисов есть `replace ../api`.
 
 ```
@@ -54,7 +68,7 @@ scripts/gsheets/Code.gs          Apps Script для Google Таблиц
 - Docker с Docker Compose v2
 - Для `make test` (флаг `-race`) нужен cgo, то есть установленный `gcc`
 
-Утилита Goose отдельно больше не нужна: миграции применяются автоматически при старте сервиса.
+Ставить goose не нужно: миграции встроены в бинарники и применяются при старте Ledger и Auth.
 
 ---
 
@@ -133,18 +147,35 @@ TOKEN=$(curl -s -X POST http://localhost:8080/api/auth/login \
 Дальше токен передаётся в заголовке `Authorization: Bearer <token>`:
 
 ```bash
-# создать или обновить бюджет категории
+# создать или обновить бюджет категории: 201
 curl -X POST http://localhost:8080/api/budgets \
   -H "Authorization: Bearer $TOKEN" \
   -d '{"category":"food","limit":5000}'
+# {"category":"food","limit":5000.00}
 
 # список бюджетов
 curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/budgets
+# [{"category":"food","limit":5000.00}]
 
-# добавить трату (409, если превышен бюджет категории)
+# добавить трату: 201
 curl -X POST http://localhost:8080/api/transactions \
   -H "Authorization: Bearer $TOKEN" \
   -d '{"amount":450,"category":"food","description":"lunch","date":"2025-09-10"}'
+# {"id":1,"amount":450.00,"category":"food","description":"lunch","date":"2025-09-10","created_at":"..."}
+
+# неверные данные: 400
+curl -i -X POST http://localhost:8080/api/transactions \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"amount":-5,"category":"food","date":"2025-09-10"}'
+# HTTP/1.1 400 Bad Request
+# {"error":{"code":"validation_error","message":"amount must be positive"}}
+
+# трата сверх бюджета: 409, в базу не попадает
+curl -i -X POST http://localhost:8080/api/transactions \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"amount":4600,"category":"food","date":"2025-09-11"}'
+# HTTP/1.1 409 Conflict
+# {"error":{"code":"conflict","message":"budget exceeded for category \"food\": limit=5000.00, would be=5050.00"}}
 
 # список трат, новые сверху
 curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/transactions
@@ -156,14 +187,14 @@ curl -H "Authorization: Bearer $TOKEN" 'http://localhost:8080/api/transactions?c
 
 # сводка по категориям за период, кешируется в Redis
 curl -H "Authorization: Bearer $TOKEN" 'http://localhost:8080/api/reports/summary?from=2025-09-01&to=2025-09-30'
+# {"from":"2025-09-01","to":"2025-09-30","months":1,"categories":[{"category":"food","spent":450.00,"limit":5000.00,"percent":9.00}],"total":450.00}
 
 # выгрузка трат за период в CSV
-curl -H "Authorization: Bearer $TOKEN" -o transactions.csv \
+curl -H "Authorization: Bearer $TOKEN" -o export.csv \
   'http://localhost:8080/api/transactions/export.csv?from=2025-09-01&to=2025-09-30'
 
-# импорт трат из CSV (multipart, поле file), формат файла — в разделе «Импорт CSV»
+# импорт трат из CSV (multipart, поле file); пример файла и ответа — в разделе «Импорт CSV»
 curl -H "Authorization: Bearer $TOKEN" -F file=@transactions.csv http://localhost:8080/api/transactions/import
-# {"total":6,"imported":3,"failed":3,"errors":[{"line":3,"error":"invalid amount \"abc\": ..."}, ...]}
 
 # без токена — 401
 curl -i http://localhost:8080/api/budgets
@@ -339,9 +370,23 @@ Gateway сам проверяет токен (401) и формат запрос�
 ## 5. Тесты
 
 ```bash
+make fmt vet            # gofmt и go vet всех модулей
 make test               # unit-тесты всех модулей с -race, общий cover.out
 make test-integration   # то же + тесты репозиториев на postgres из compose
 ```
+
+Что покрыто:
+
+- домен Ledger и Auth — table-driven тесты валидации, парсинга сумм, категорий, CSV, расчёта отчёта и процентов
+  (`ledger/internal/domain`, `auth/internal/domain`);
+- usecase — проверка бюджета, импорт, кеш hit/miss и инвалидация, с ручными фейками репозиториев и кеша
+  (`ledger/internal/usecase`, `auth/internal/usecase`);
+- HTTP-хендлеры Gateway через `httptest` с фейковыми клиентами Ledger и Auth: коды 201/400/401/409/500 и формат ошибки
+  (`gateway/internal/handler`), JWT-middleware (`gateway/internal/middleware`), mapping gRPC-кодов в HTTP
+  (`gateway/internal/httperr`);
+- gRPC-серверы Ledger и Auth (`internal/transport/grpc`);
+- интеграционные тесты репозиториев на PostgreSQL, включая параллельные траты в одну категорию
+  (`ledger/internal/repository/postgres`, `auth/internal/repository/postgres`).
 
 Интеграционные тесты берут базу только из `TEST_POSTGRES_DSN` и пропускаются, если переменная не задана.
 Они очищают таблицы, поэтому работают с отдельной базой `cashapp_test` в том же postgres из compose
@@ -596,6 +641,9 @@ docker compose logs --no-log-prefix ledger | grep -E 'redis unavailable|ledger s
 # {"time":"...","level":"WARN","msg":"redis unavailable, working without cache","addr":"redis:6379","err":"ping redis: ..."}
 # {"time":"...","level":"INFO","msg":"ledger started","addr":":9090"}
 ```
+
+После перезапуска контейнер Ledger может получить новый IP-адрес. Gateway узнаёт его не сразу, поэтому до 30 секунд
+запросы могут возвращать 503 `unavailable`, потом соединение восстанавливается само.
 
 Возвращаем Redis и перезапускаем Ledger, чтобы он снова подключился к кешу:
 
