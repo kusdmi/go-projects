@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 
+	"example.com/finance/gateway/internal/httperr"
 	"example.com/finance/ledger"
 )
 
@@ -42,38 +44,39 @@ func writeJSON(w http.ResponseWriter, status int, v interface{}) {
 	}
 }
 
-func writeError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
-}
-
 func Ping(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func NotFound(w http.ResponseWriter, r *http.Request) {
+	httperr.Write(w, http.StatusNotFound, httperr.CodeNotFound, "route not found")
 }
 
 func (h *Handler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 	var req CreateTransactionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid JSON")
+		httperr.Validation(w, "invalid JSON")
 		return
 	}
 
 	tx, err := req.ToDomain()
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httperr.Validation(w, err.Error())
 		return
 	}
 	tx.UserID = userID(r)
 	if err := tx.Validate(); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httperr.Validation(w, err.Error())
 		return
 	}
 
 	if err := h.ledger.AddTransaction(r.Context(), &tx); err != nil {
 		if errors.Is(err, ledger.ErrBudgetExceeded) {
-			writeError(w, http.StatusConflict, "budget exceeded")
+			httperr.Write(w, http.StatusConflict, httperr.CodeConflict, err.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "internal server error")
+		slog.ErrorContext(r.Context(), "create transaction", "err", err)
+		httperr.Internal(w)
 		return
 	}
 
@@ -83,7 +86,8 @@ func (h *Handler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ListTransactions(w http.ResponseWriter, r *http.Request) {
 	txs, err := h.ledger.ListTransactions(r.Context(), userID(r))
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list transactions")
+		slog.ErrorContext(r.Context(), "list transactions", "err", err)
+		httperr.Internal(w)
 		return
 	}
 
@@ -97,24 +101,25 @@ func (h *Handler) ListTransactions(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) CreateBudget(w http.ResponseWriter, r *http.Request) {
 	var req CreateBudgetRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid JSON")
+		httperr.Validation(w, "invalid JSON")
 		return
 	}
 
 	b, err := req.ToDomain()
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httperr.Validation(w, err.Error())
 		return
 	}
 	b.UserID = userID(r)
 	if err := b.Validate(); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httperr.Validation(w, err.Error())
 		return
 	}
 
 	saved, err := h.ledger.SetBudget(r.Context(), b)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal server error")
+		slog.ErrorContext(r.Context(), "set budget", "err", err)
+		httperr.Internal(w)
 		return
 	}
 
@@ -124,7 +129,8 @@ func (h *Handler) CreateBudget(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ListBudgets(w http.ResponseWriter, r *http.Request) {
 	bs, err := h.ledger.ListBudgets(r.Context(), userID(r))
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list budgets")
+		slog.ErrorContext(r.Context(), "list budgets", "err", err)
+		httperr.Internal(w)
 		return
 	}
 
@@ -139,13 +145,14 @@ func (h *Handler) GetReportSummary(w http.ResponseWriter, r *http.Request) {
 	from := r.URL.Query().Get("from")
 	to := r.URL.Query().Get("to")
 	if from == "" || to == "" {
-		writeError(w, http.StatusBadRequest, "from and to query parameters are required")
+		httperr.Validation(w, "from and to query parameters are required")
 		return
 	}
 
 	summary, err := h.ledger.GetReportSummary(r.Context(), userID(r), from, to)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to get report summary")
+		slog.ErrorContext(r.Context(), "report summary", "err", err)
+		httperr.Internal(w)
 		return
 	}
 

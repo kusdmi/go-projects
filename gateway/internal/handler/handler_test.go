@@ -56,6 +56,23 @@ func doRequest(t *testing.T, h http.Handler, method, path, body string) *httptes
 	return w
 }
 
+// assertError проверяет, что ответ — ошибка в едином формате с нужным кодом.
+func assertError(t *testing.T, w *httptest.ResponseRecorder, wantCode string) {
+	t.Helper()
+	var resp struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode error body: %v", err)
+	}
+	if resp.Error.Code != wantCode || resp.Error.Message == "" {
+		t.Errorf("expected error code %q with message, got %+v", wantCode, resp.Error)
+	}
+}
+
 func TestPing(t *testing.T) {
 	w := doRequest(t, NewRouter(&fakeLedger{}), http.MethodGet, "/ping", "")
 
@@ -106,6 +123,7 @@ func TestBudgetHandlers(t *testing.T) {
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("expected status 400, got %d", w.Code)
 		}
+		assertError(t, w, "validation_error")
 		if len(fake.budgets) != 0 {
 			t.Error("invalid budget must not be saved")
 		}
@@ -118,6 +136,7 @@ func TestTransactionHandlers(t *testing.T) {
 		fake       *fakeLedger
 		body       string
 		wantStatus int
+		wantCode   string
 	}{
 		{
 			name:       "create valid transaction",
@@ -130,42 +149,49 @@ func TestTransactionHandlers(t *testing.T) {
 			fake:       &fakeLedger{addErr: fmt.Errorf("%w for category %q", ledger.ErrBudgetExceeded, "food")},
 			body:       `{"amount":5000,"category":"food","description":"shopping","date":"2025-09-11"}`,
 			wantStatus: http.StatusConflict,
+			wantCode:   "conflict",
 		},
 		{
 			name:       "bad json",
 			fake:       &fakeLedger{},
 			body:       `{"amount": -50, "category": "food"`,
 			wantStatus: http.StatusBadRequest,
+			wantCode:   "validation_error",
 		},
 		{
 			name:       "negative amount",
 			fake:       &fakeLedger{},
 			body:       `{"amount":-50,"category":"food","date":"2025-09-10"}`,
 			wantStatus: http.StatusBadRequest,
+			wantCode:   "validation_error",
 		},
 		{
 			name:       "missing date",
 			fake:       &fakeLedger{},
 			body:       `{"amount":450,"category":"food"}`,
 			wantStatus: http.StatusBadRequest,
+			wantCode:   "validation_error",
 		},
 		{
 			name:       "too many decimal places",
 			fake:       &fakeLedger{},
 			body:       `{"amount":10.555,"category":"food","date":"2025-09-10"}`,
 			wantStatus: http.StatusBadRequest,
+			wantCode:   "validation_error",
 		},
 		{
 			name:       "amount as text",
 			fake:       &fakeLedger{},
 			body:       `{"amount":"abc","category":"food","date":"2025-09-10"}`,
 			wantStatus: http.StatusBadRequest,
+			wantCode:   "validation_error",
 		},
 		{
 			name:       "ledger failure",
 			fake:       &fakeLedger{addErr: errors.New("db is down")},
 			body:       `{"amount":450,"category":"food","date":"2025-09-10"}`,
 			wantStatus: http.StatusInternalServerError,
+			wantCode:   "internal_error",
 		},
 	}
 
@@ -174,6 +200,9 @@ func TestTransactionHandlers(t *testing.T) {
 			w := doRequest(t, NewRouter(tt.fake), http.MethodPost, "/api/transactions", tt.body)
 			if w.Code != tt.wantStatus {
 				t.Errorf("expected status %d, got %d", tt.wantStatus, w.Code)
+			}
+			if tt.wantCode != "" {
+				assertError(t, w, tt.wantCode)
 			}
 		})
 	}
@@ -237,5 +266,23 @@ func TestReportSummaryAmountFormat(t *testing.T) {
 
 	if body := strings.TrimSpace(w.Body.String()); body != `{"food":450.50}` {
 		t.Errorf("unexpected body: %s", body)
+	}
+}
+
+func TestUnknownRoute(t *testing.T) {
+	w := doRequest(t, NewRouter(&fakeLedger{}), http.MethodGet, "/api/unknown", "")
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expected status 404, got %d", w.Code)
+	}
+	assertError(t, w, "not_found")
+}
+
+func TestInternalErrorIsHidden(t *testing.T) {
+	w := doRequest(t, NewRouter(&fakeLedger{addErr: errors.New("pq: connection refused")}), http.MethodPost,
+		"/api/transactions", `{"amount":450,"category":"food","date":"2025-09-10"}`)
+
+	if strings.Contains(w.Body.String(), "connection refused") {
+		t.Errorf("internal error details leaked: %s", w.Body.String())
 	}
 }
