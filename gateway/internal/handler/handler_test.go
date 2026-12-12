@@ -209,8 +209,8 @@ func TestTransactionHandlers(t *testing.T) {
 			name:       "ledger unavailable",
 			fake:       &fakeLedger{addErr: status.Error(codes.Unavailable, "connection refused")},
 			body:       `{"amount":450,"category":"food","date":"2025-09-10"}`,
-			wantStatus: http.StatusInternalServerError,
-			wantCode:   "internal_error",
+			wantStatus: http.StatusServiceUnavailable,
+			wantCode:   "unavailable",
 		},
 		{
 			name:       "ledger failure",

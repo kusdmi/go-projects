@@ -122,7 +122,11 @@ gRPC-кодом и переводятся в HTTP-статус:
 | `NotFound` | 404 | `not_found` | пока не используется |
 | `AlreadyExists` | 409 | `already_exists` | пока не используется |
 | `FailedPrecondition` | 409 | `conflict` | транзакция превышает бюджет категории |
-| остальные | 500 | `internal_error` | текст ошибки пишется только в лог |
+| `Unavailable` | 503 | `unavailable` | Ledger не запущен или недоступен |
+| `DeadlineExceeded` | 504 | `timeout` | Ledger не ответил вовремя |
+| остальные | 500 | `internal_error` | |
+
+Для 5xx клиент получает общее сообщение, а подробности (текст ошибки, адрес сервиса) пишутся только в лог Gateway.
 
 Неизвестный путь — 404 `not_found`.
 

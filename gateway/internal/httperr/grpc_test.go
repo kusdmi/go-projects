@@ -23,8 +23,9 @@ func TestFromGRPCCode(t *testing.T) {
 		{codes.AlreadyExists, http.StatusConflict, CodeAlreadyExists},
 		{codes.FailedPrecondition, http.StatusConflict, CodeConflict},
 		{codes.Internal, http.StatusInternalServerError, CodeInternal},
-		{codes.Unavailable, http.StatusInternalServerError, CodeInternal},
-		{codes.DeadlineExceeded, http.StatusInternalServerError, CodeInternal},
+		{codes.Unavailable, http.StatusServiceUnavailable, CodeUnavailable},
+		{codes.DeadlineExceeded, http.StatusGatewayTimeout, CodeTimeout},
+		{codes.Canceled, http.StatusInternalServerError, CodeInternal},
 		{codes.Unknown, http.StatusInternalServerError, CodeInternal},
 	}
 
@@ -58,8 +59,20 @@ func TestWriteGRPC(t *testing.T) {
 			wantBody:   `{"error":{"code":"conflict","message":"budget exceeded"}}`,
 		},
 		{
-			name:       "internal message is hidden",
+			name:       "unavailable details are hidden",
 			err:        status.Error(codes.Unavailable, "connection refused to ledger:9090"),
+			wantStatus: http.StatusServiceUnavailable,
+			wantBody:   `{"error":{"code":"unavailable","message":"service is temporarily unavailable"}}`,
+		},
+		{
+			name:       "timeout",
+			err:        status.Error(codes.DeadlineExceeded, "context deadline exceeded"),
+			wantStatus: http.StatusGatewayTimeout,
+			wantBody:   `{"error":{"code":"timeout","message":"service did not respond in time"}}`,
+		},
+		{
+			name:       "internal message is hidden",
+			err:        status.Error(codes.Internal, "pq: relation \"expenses\" does not exist"),
 			wantStatus: http.StatusInternalServerError,
 			wantBody:   `{"error":{"code":"internal_error","message":"internal server error"}}`,
 		},

@@ -13,6 +13,8 @@ const (
 	CodeNotFound      = "not_found"
 	CodeAlreadyExists = "already_exists"
 	CodeConflict      = "conflict"
+	CodeUnavailable   = "unavailable"
+	CodeTimeout       = "timeout"
 	CodeInternal      = "internal_error"
 )
 
