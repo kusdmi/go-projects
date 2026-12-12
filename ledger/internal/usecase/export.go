@@ -9,9 +9,6 @@ import (
 	"example.com/finance/ledger/internal/domain"
 )
 
-// csvHeader — колонки CSV. Тот же формат принимает импорт.
-var csvHeader = []string{"date", "amount", "category", "description"}
-
 // ExportTransactions возвращает транзакции пользователя за период в CSV с заголовком.
 // Суммы записываются в виде 1250.50, транзакции идут в порядке дат.
 func (s *Service) ExportTransactions(ctx context.Context, userID int64, from, to string) ([]byte, error) {
@@ -29,7 +26,7 @@ func (s *Service) ExportTransactions(ctx context.Context, userID int64, from, to
 
 	var buf bytes.Buffer
 	w := csv.NewWriter(&buf)
-	if err := w.Write(csvHeader); err != nil {
+	if err := w.Write(domain.CSVHeader); err != nil {
 		return nil, fmt.Errorf("write csv: %w", err)
 	}
 	for _, tx := range txs {
