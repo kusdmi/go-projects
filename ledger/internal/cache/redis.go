@@ -62,3 +62,11 @@ func (r *Redis) Set(ctx context.Context, key string, value []byte, ttl time.Dura
 	}
 	return nil
 }
+
+// Delete удаляет ключи. Отсутствующие ключи ошибкой не считаются.
+func (r *Redis) Delete(ctx context.Context, keys ...string) error {
+	if err := r.client.Del(ctx, keys...).Err(); err != nil {
+		return fmt.Errorf("redis del: %w", err)
+	}
+	return nil
+}

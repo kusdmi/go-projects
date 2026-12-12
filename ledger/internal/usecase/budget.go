@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"example.com/finance/ledger/internal/domain"
 )
@@ -16,6 +17,7 @@ func (s *Service) SetBudget(ctx context.Context, b domain.Budget) (domain.Budget
 	if err := s.budgets.Set(ctx, b); err != nil {
 		return domain.Budget{}, fmt.Errorf("set budget: %w", err)
 	}
+	s.invalidateBudgets(ctx, b.UserID)
 	return b, nil
 }
 
@@ -27,9 +29,35 @@ func (s *Service) ListBudgets(ctx context.Context, userID int64) ([]domain.Budge
 	if userID <= 0 {
 		return nil, domain.ErrUserRequired
 	}
+
+	key := budgetsKey(userID)
+	var cached []domain.Budget
+	if readCache(ctx, s.caches.Budgets, key, &cached) {
+		return cached, nil
+	}
+
 	budgets, err := s.budgets.List(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list budgets: %w", err)
 	}
+	writeCache(ctx, s.caches.Budgets, key, budgets, s.caches.BudgetsTTL)
 	return budgets, nil
+}
+
+func budgetsKey(userID int64) string {
+	return fmt.Sprintf("budgets:all:%d", userID)
+}
+
+// invalidateBudgets удаляет кешированный список бюджетов пользователя. Ошибка Redis только логируется:
+// бюджет уже сохранён, а устаревший список сам истечёт по TTL.
+func (s *Service) invalidateBudgets(ctx context.Context, userID int64) {
+	if s.caches.Budgets == nil {
+		return
+	}
+	key := budgetsKey(userID)
+	if err := s.caches.Budgets.Delete(ctx, key); err != nil {
+		slog.Warn("cache invalidation failed", "key", key, "err", err)
+		return
+	}
+	slog.Info("cache invalidated", "key", key)
 }

@@ -2,7 +2,10 @@ package usecase
 
 import (
 	"context"
+	"errors"
+	"reflect"
 	"testing"
+	"time"
 
 	"example.com/finance/ledger/internal/domain"
 )
@@ -36,5 +39,97 @@ func TestSetBudget(t *testing.T) {
 				t.Errorf("expected %d saved budgets, got %d", tt.wantSaved, len(budgets.items))
 			}
 		})
+	}
+}
+
+func TestListBudgetsCache(t *testing.T) {
+	ctx := context.Background()
+	budgets := &fakeBudgets{items: []domain.Budget{
+		{UserID: 1, Category: "food", Limit: 500000},
+		{UserID: 2, Category: "taxi", Limit: 100000},
+	}}
+	cache := &fakeCache{}
+	svc := New(budgets, &fakeTransactions{}, Caches{Budgets: cache, BudgetsTTL: 20 * time.Second})
+
+	first, err := svc.ListBudgets(ctx, 1)
+	if err != nil {
+		t.Fatalf("first call: %v", err)
+	}
+	if budgets.listCalls != 1 {
+		t.Fatalf("cache miss must query repository once, got %d calls", budgets.listCalls)
+	}
+	if _, ok := cache.data["budgets:all:1"]; !ok {
+		t.Fatalf("budgets were not written to cache, keys: %v", cache.data)
+	}
+	if cache.ttl != 20*time.Second {
+		t.Errorf("expected ttl 20s, got %v", cache.ttl)
+	}
+
+	second, err := svc.ListBudgets(ctx, 1)
+	if err != nil {
+		t.Fatalf("second call: %v", err)
+	}
+	if budgets.listCalls != 1 {
+		t.Errorf("cache hit must not query repository, got %d calls", budgets.listCalls)
+	}
+	if !reflect.DeepEqual(first, second) {
+		t.Errorf("cached budgets differ: %+v, want %+v", second, first)
+	}
+
+	if _, err := svc.ListBudgets(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	if budgets.listCalls != 2 {
+		t.Errorf("another user must not get cached budgets, repository calls: %d", budgets.listCalls)
+	}
+}
+
+func TestListBudgetsCacheError(t *testing.T) {
+	budgets := &fakeBudgets{items: []domain.Budget{{UserID: 1, Category: "food", Limit: 500000}}}
+	svc := New(budgets, &fakeTransactions{}, Caches{Budgets: &fakeCache{getErr: errors.New("redis down")}, BudgetsTTL: time.Second})
+
+	got, err := svc.ListBudgets(context.Background(), 1)
+	if err != nil {
+		t.Fatalf("cache error must not fail the request: %v", err)
+	}
+	if len(got) != 1 {
+		t.Errorf("expected budgets from repository, got %+v", got)
+	}
+}
+
+func TestSetBudgetInvalidatesBudgetsCache(t *testing.T) {
+	ctx := context.Background()
+	budgets := &fakeBudgets{}
+	cache := &fakeCache{}
+	svc := New(budgets, &fakeTransactions{}, Caches{Budgets: cache, BudgetsTTL: time.Minute})
+
+	if _, err := svc.ListBudgets(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetBudget(ctx, domain.Budget{UserID: 1, Category: "food", Limit: 500000}); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(cache.deleted, []string{"budgets:all:1"}) {
+		t.Errorf("expected budgets:all:1 to be invalidated, deleted: %v", cache.deleted)
+	}
+
+	got, err := svc.ListBudgets(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if budgets.listCalls != 2 || len(got) != 1 {
+		t.Errorf("list after SetBudget must come from repository, calls %d, budgets %+v", budgets.listCalls, got)
+	}
+}
+
+func TestSetBudgetKeepsCacheOnError(t *testing.T) {
+	cache := &fakeCache{}
+	svc := New(&fakeBudgets{err: errors.New("connection refused")}, &fakeTransactions{}, Caches{Budgets: cache})
+
+	if _, err := svc.SetBudget(context.Background(), domain.Budget{UserID: 1, Category: "food", Limit: 500000}); err == nil {
+		t.Fatal("expected error")
+	}
+	if len(cache.deleted) != 0 {
+		t.Errorf("failed SetBudget must not invalidate cache, deleted: %v", cache.deleted)
 	}
 }

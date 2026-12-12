@@ -8,8 +8,9 @@ import (
 )
 
 type fakeBudgets struct {
-	items []domain.Budget
-	err   error
+	items     []domain.Budget
+	err       error
+	listCalls int
 }
 
 func (f *fakeBudgets) Set(_ context.Context, b domain.Budget) error {
@@ -30,6 +31,7 @@ func (f *fakeBudgets) Get(_ context.Context, userID int64, category string) (dom
 }
 
 func (f *fakeBudgets) List(_ context.Context, userID int64) ([]domain.Budget, error) {
+	f.listCalls++
 	var res []domain.Budget
 	for _, b := range f.items {
 		if b.UserID == userID {
@@ -99,9 +101,10 @@ func (f *fakeTransactions) SummaryByCategory(context.Context, int64, string, str
 }
 
 type fakeCache struct {
-	data   map[string][]byte
-	ttl    time.Duration
-	getErr error
+	data    map[string][]byte
+	ttl     time.Duration
+	getErr  error
+	deleted []string
 }
 
 func (f *fakeCache) Get(_ context.Context, key string) ([]byte, bool, error) {
@@ -118,5 +121,13 @@ func (f *fakeCache) Set(_ context.Context, key string, value []byte, ttl time.Du
 	}
 	f.data[key] = value
 	f.ttl = ttl
+	return nil
+}
+
+func (f *fakeCache) Delete(_ context.Context, keys ...string) error {
+	for _, k := range keys {
+		delete(f.data, k)
+		f.deleted = append(f.deleted, k)
+	}
 	return nil
 }

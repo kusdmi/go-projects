@@ -41,13 +41,14 @@ func run() error {
 		return err
 	}
 
-	caches := usecase.Caches{ReportTTL: cfg.ReportCacheTTL}
+	caches := usecase.Caches{ReportTTL: cfg.ReportCacheTTL, BudgetsTTL: cfg.BudgetsCacheTTL}
 	rdb, err := cache.Connect(ctx, cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
 	if err != nil {
 		slog.Warn("redis unavailable, working without cache", "addr", cfg.RedisAddr, "err", err)
 	} else {
 		defer rdb.Close()
-		caches.Reports = cache.New(rdb)
+		c := cache.New(rdb)
+		caches.Reports, caches.Budgets = c, c
 	}
 
 	svc := usecase.New(

@@ -10,13 +10,14 @@ import (
 )
 
 type Config struct {
-	GRPCAddr       string
-	LogLevel       slog.Level
-	PostgresDSN    string
-	RedisAddr      string
-	RedisDB        int
-	RedisPassword  string
-	ReportCacheTTL time.Duration
+	GRPCAddr        string
+	LogLevel        slog.Level
+	PostgresDSN     string
+	RedisAddr       string
+	RedisDB         int
+	RedisPassword   string
+	ReportCacheTTL  time.Duration
+	BudgetsCacheTTL time.Duration
 }
 
 func Load() (Config, error) {
@@ -40,13 +41,26 @@ func Load() (Config, error) {
 	}
 	cfg.RedisDB = db
 
-	ttl, err := time.ParseDuration(getEnv("REPORT_CACHE_TTL", "30s"))
-	if err != nil {
-		return Config{}, fmt.Errorf("parse REPORT_CACHE_TTL: %w", err)
+	if cfg.ReportCacheTTL, err = cacheTTL("REPORT_CACHE_TTL"); err != nil {
+		return Config{}, err
 	}
-	cfg.ReportCacheTTL = ttl
+	if cfg.BudgetsCacheTTL, err = cacheTTL("BUDGETS_CACHE_TTL"); err != nil {
+		return Config{}, err
+	}
 
 	return cfg, nil
+}
+
+// cacheTTL читает TTL кеша, по умолчанию 30s. Ноль в Redis означает «хранить вечно», поэтому TTL должен быть положительным.
+func cacheTTL(key string) (time.Duration, error) {
+	ttl, err := time.ParseDuration(getEnv(key, "30s"))
+	if err != nil {
+		return 0, fmt.Errorf("parse %s: %w", key, err)
+	}
+	if ttl <= 0 {
+		return 0, fmt.Errorf("%s must be positive", key)
+	}
+	return ttl, nil
 }
 
 func getEnv(key, fallback string) string {

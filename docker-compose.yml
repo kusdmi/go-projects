@@ -53,6 +53,7 @@ services:
       REDIS_DB: ${REDIS_DB:-0}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       REPORT_CACHE_TTL: ${REPORT_CACHE_TTL:-30s}
+      BUDGETS_CACHE_TTL: ${BUDGETS_CACHE_TTL:-30s}
     depends_on:
       postgres:
         condition: service_healthy

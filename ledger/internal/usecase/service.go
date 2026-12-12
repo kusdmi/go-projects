@@ -2,7 +2,6 @@ package usecase
 
 import (
 	"context"
-	"time"
 
 	"example.com/finance/ledger/internal/domain"
 )
@@ -21,18 +20,6 @@ type TransactionRepository interface {
 	List(ctx context.Context, userID int64, f domain.TransactionFilter) ([]domain.Transaction, error)
 	ListByPeriod(ctx context.Context, userID int64, from, to string) ([]domain.Transaction, error)
 	SummaryByCategory(ctx context.Context, userID int64, from, to string) (map[string]int64, error)
-}
-
-type ReportCache interface {
-	Get(ctx context.Context, key string) ([]byte, bool, error)
-	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
-}
-
-// Caches — кеши сервиса. Нулевое значение (или nil в поле кеша) — работа без кеша,
-// например когда Redis недоступен при старте.
-type Caches struct {
-	Reports   ReportCache
-	ReportTTL time.Duration
 }
 
 type Service struct {

@@ -261,6 +261,7 @@ Gateway сам проверяет токен (401) и формат запрос�
 | `REDIS_DB` | `0` | номер базы Redis |
 | `REDIS_PASSWORD` | пусто | пароль Redis |
 | `REPORT_CACHE_TTL` | `30s` | TTL кеша отчёта |
+| `BUDGETS_CACHE_TTL` | `30s` | TTL кеша списка бюджетов |
 | `HTTP_ADDR` | `:8080` | адрес HTTP-сервера Gateway |
 | `LEDGER_GRPC_ADDR` | `:9090` в Ledger, `localhost:9090` в Gateway | адрес, который слушает Ledger и к которому подключается Gateway |
 | `LEDGER_TIMEOUT` | `5s` | сколько Gateway ждёт ответа Ledger; если соединения так и нет — 503, если Ledger на связи, но не ответил — 504 |

@@ -2,9 +2,7 @@ package usecase
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"log/slog"
 
 	"example.com/finance/ledger/internal/domain"
 )
@@ -20,8 +18,9 @@ func (s *Service) GetReportSummary(ctx context.Context, userID int64, from, to s
 	}
 
 	key := fmt.Sprintf("report:summary:%d:%s:%s", userID, from, to)
-	if report, ok := s.cachedReport(ctx, key); ok {
-		return report, nil
+	var cached domain.Report
+	if readCache(ctx, s.caches.Reports, key, &cached) {
+		return cached, nil
 	}
 
 	spent, err := s.transactions.SummaryByCategory(ctx, userID, from, to)
@@ -34,46 +33,6 @@ func (s *Service) GetReportSummary(ctx context.Context, userID int64, from, to s
 	}
 	report := domain.BuildReport(from, to, spent, budgets)
 
-	s.cacheReport(ctx, key, report)
+	writeCache(ctx, s.caches.Reports, key, report, s.caches.ReportTTL)
 	return report, nil
-}
-
-func (s *Service) cachedReport(ctx context.Context, key string) (domain.Report, bool) {
-	if s.caches.Reports == nil {
-		return domain.Report{}, false
-	}
-	data, ok, err := s.caches.Reports.Get(ctx, key)
-	if err != nil {
-		slog.Warn("cache get failed", "key", key, "err", err)
-		return domain.Report{}, false
-	}
-	if !ok {
-		slog.Info("cache miss", "key", key)
-		return domain.Report{}, false
-	}
-
-	// Months == 0 — значение, записанное прошлой версией сервиса, его пересчитываем.
-	var report domain.Report
-	if err := json.Unmarshal(data, &report); err != nil || report.Months == 0 {
-		slog.Warn("cache value is broken", "key", key, "err", err)
-		return domain.Report{}, false
-	}
-	slog.Info("cache hit", "key", key)
-	return report, true
-}
-
-func (s *Service) cacheReport(ctx context.Context, key string, report domain.Report) {
-	if s.caches.Reports == nil {
-		return
-	}
-	data, err := json.Marshal(report)
-	if err != nil {
-		slog.Warn("marshal report for cache", "key", key, "err", err)
-		return
-	}
-	if err := s.caches.Reports.Set(ctx, key, data, s.caches.ReportTTL); err != nil {
-		slog.Warn("cache set failed", "key", key, "err", err)
-		return
-	}
-	slog.Info("cache set", "key", key, "ttl", s.caches.ReportTTL.String())
 }
