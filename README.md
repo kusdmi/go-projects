@@ -2,22 +2,24 @@
 
 Учебный репозиторий с сервисами на Go:
 
-- **gateway** — HTTP-шлюз, принимает запросы от клиентов, проверяет формат данных и вызывает Ledger по gRPC.
+- **gateway** — HTTP-шлюз, принимает запросы от клиентов, проверяет JWT и формат данных и вызывает Ledger и Auth по gRPC.
 - **ledger** — отдельный процесс, gRPC-сервер с бизнес-логикой: хранит данные в PostgreSQL, кэширует отчёты в Redis.
-- **api** — общий модуль с protobuf-описанием сервиса Ledger и сгенерированным Go-кодом, его импортируют gateway и ledger.
+- **auth** — отдельный процесс, gRPC-сервер регистрации и входа: хранит пользователей в PostgreSQL, выдаёт JWT.
+- **api** — общий модуль с protobuf-описанием сервисов Ledger и Auth и сгенерированным Go-кодом, его импортируют все сервисы.
 
 У каждого модуля собственный `go.mod`, локально они связаны через `go.work`, а в `go.mod` сервисов есть `replace ../api`.
 
 ```
 api/
   proto/ledger/v1/ledger.proto   описание gRPC-сервиса Ledger
-  gen/ledger/v1/                 сгенерированный код (make proto), коммитится
+  proto/auth/v1/auth.proto       описание gRPC-сервиса Auth
+  gen/                           сгенерированный код (make proto), коммитится
 gateway/
   cmd/main.go
   internal/handler/              HTTP-хендлеры и проверка входных данных
-  internal/middleware/           логирование запросов, recover
+  internal/middleware/           проверка JWT, логирование запросов, recover
   internal/httperr/              единый формат ошибок, gRPC-код -> HTTP-статус
-  internal/client/               обёртка над gRPC-клиентом Ledger
+  internal/client/               обёртки над gRPC-клиентами Ledger и Auth
   internal/config/
 ledger/
   cmd/main.go                    gRPC-сервер
@@ -28,6 +30,15 @@ ledger/
   internal/cache/                Redis
   internal/transport/grpc/       gRPC-хендлеры, доменная ошибка -> gRPC-код
   internal/config/               настройки из переменных окружения
+auth/
+  cmd/main.go                    gRPC-сервер
+  migrations/                    свои миграции (таблица users), своя таблица версий Goose
+  internal/domain/               пользователь, проверка email и пароля
+  internal/usecase/              регистрация и вход, bcrypt
+  internal/token/                выдача JWT
+  internal/repository/postgres/
+  internal/transport/grpc/
+  internal/config/
 ```
 
 ---
@@ -45,20 +56,21 @@ ledger/
 ## 1. Запуск через Docker Compose
 
 ```bash
-cp .env.example .env      # замените change-me своими значениями
+cp .env.example .env      # замените change-me своими значениями, JWT_SECRET: openssl rand -hex 32
 docker compose up -d --build   # или make up
 curl http://localhost:8080/ping
 # {"status":"ok"}
 ```
 
-Поднимаются `postgres`, `redis`, `ledger` и `gateway`. Наружу публикуется порт gateway (`8080`, меняется через `GATEWAY_PORT`)
+Поднимаются `postgres`, `redis`, `auth`, `ledger` и `gateway`. Наружу публикуется порт gateway (`8080`, меняется через `GATEWAY_PORT`)
 и postgres — только на `127.0.0.1:5433`, для интеграционных тестов и отладки. Данные postgres лежат в volume `pgdata`
-и переживают перезапуск. Redis и ledger наружу не публикуются, gateway ходит в ledger по gRPC внутри сети compose
-(`ledger:9090`). Остановить: `docker compose down` (или `make down`).
+и переживают перезапуск. Redis, ledger и auth наружу не публикуются, gateway ходит в них по gRPC внутри сети compose
+(`ledger:9090`, `auth:9091`). Ledger и auth работают с одной базой, но у каждого свои миграции и своя таблица версий
+Goose (`ledger_goose_db_version`, `auth_goose_db_version`). Остановить: `docker compose down` (или `make down`).
 
 ## 2. Запуск инфраструктуры без compose
 
-Можно поднять только PostgreSQL и Redis через Docker, а Ledger и Gateway запускать локально, каждый в своём терминале:
+Можно поднять только PostgreSQL и Redis через Docker, а сервисы запускать локально, каждый в своём терминале:
 
 ```bash
 docker run -d --name cashcraft-postgres \
@@ -69,13 +81,20 @@ docker run -d --name cashcraft-postgres \
 docker run -d --name cashcraft-redis \
   -p 6379:6379 redis:7-alpine
 
+export POSTGRES_DSN='postgres://postgres:postgres@localhost:5433/cashapp?sslmode=disable'
+export JWT_SECRET=$(openssl rand -hex 32)   # одинаковый для Auth и Gateway
+
 # терминал 1: Ledger, gRPC на localhost:9090
-POSTGRES_DSN='postgres://postgres:postgres@localhost:5433/cashapp?sslmode=disable' \
 LEDGER_GRPC_ADDR=localhost:9090 go run ./ledger/cmd
 
-# терминал 2: Gateway, HTTP на :8080
-LEDGER_GRPC_ADDR=localhost:9090 go run ./gateway/cmd
+# терминал 2: Auth, gRPC на localhost:9091
+AUTH_GRPC_ADDR=localhost:9091 go run ./auth/cmd
+
+# терминал 3: Gateway, HTTP на :8080
+LEDGER_GRPC_ADDR=localhost:9090 AUTH_GRPC_ADDR=localhost:9091 go run ./gateway/cmd
 ```
+
+Переменные из `export` должны быть заданы в каждом терминале.
 
 Порт `5433` совпадает с портом postgres из compose, поэтому одновременно их не запускайте.
 
@@ -83,34 +102,78 @@ LEDGER_GRPC_ADDR=localhost:9090 go run ./gateway/cmd
 
 Суммы передаются числом с не более чем двумя знаками после точки (`1250.50`), внутри хранятся в копейках.
 Категория приводится к нижнему регистру без пробелов по краям (`" Food "` и `"food"` — одна категория).
-Дата — `YYYY-MM-DD`. Авторизации пока нет, все запросы выполняются от пользователя с `user_id = 1`.
+Дата — `YYYY-MM-DD`.
+
+Все эндпоинты под `/api`, кроме регистрации и входа, требуют токен. Сначала регистрируемся и получаем его:
+
+```bash
+# регистрация: 201, 409 если email уже занят
+curl -X POST http://localhost:8080/api/auth/register \
+  -d '{"email":"user@example.com","password":"secret123"}'
+# {"id":1,"email":"user@example.com","created_at":"2025-09-10T12:00:00Z"}
+
+# вход: 200 и токен, 401 при неверном email или пароле
+curl -X POST http://localhost:8080/api/auth/login \
+  -d '{"email":"user@example.com","password":"secret123"}'
+# {"token":"eyJhbGciOiJIUzI1NiIs..."}
+
+# сохранить токен в переменную (нужен jq)
+TOKEN=$(curl -s -X POST http://localhost:8080/api/auth/login \
+  -d '{"email":"user@example.com","password":"secret123"}' | jq -r .token)
+```
+
+Дальше токен передаётся в заголовке `Authorization: Bearer <token>`:
 
 ```bash
 # создать или обновить бюджет категории
 curl -X POST http://localhost:8080/api/budgets \
+  -H "Authorization: Bearer $TOKEN" \
   -d '{"category":"food","limit":5000}'
 
 # список бюджетов
-curl http://localhost:8080/api/budgets
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/budgets
 
 # добавить трату (409, если превышен бюджет категории)
 curl -X POST http://localhost:8080/api/transactions \
+  -H "Authorization: Bearer $TOKEN" \
   -d '{"amount":450,"category":"food","description":"lunch","date":"2025-09-10"}'
 
 # список трат, новые сверху
-curl http://localhost:8080/api/transactions
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/transactions
 
 # список с фильтрами: все параметры необязательны, from и to входят в период,
 # категория нормализуется так же, как при создании (Food = food)
-curl 'http://localhost:8080/api/transactions?from=2025-09-01&to=2025-09-30&category=Food'
-curl 'http://localhost:8080/api/transactions?category=taxi'
+curl -H "Authorization: Bearer $TOKEN" 'http://localhost:8080/api/transactions?from=2025-09-01&to=2025-09-30&category=Food'
+curl -H "Authorization: Bearer $TOKEN" 'http://localhost:8080/api/transactions?category=taxi'
 
 # сводка по категориям за период, кешируется в Redis
-curl 'http://localhost:8080/api/reports/summary?from=2025-09-01&to=2025-09-30'
+curl -H "Authorization: Bearer $TOKEN" 'http://localhost:8080/api/reports/summary?from=2025-09-01&to=2025-09-30'
 
 # выгрузка трат за период в CSV
-curl -o transactions.csv 'http://localhost:8080/api/transactions/export.csv?from=2025-09-01&to=2025-09-30'
+curl -H "Authorization: Bearer $TOKEN" -o transactions.csv \
+  'http://localhost:8080/api/transactions/export.csv?from=2025-09-01&to=2025-09-30'
+
+# без токена — 401
+curl -i http://localhost:8080/api/budgets
+# HTTP/1.1 401 Unauthorized
+# Www-Authenticate: Bearer
+# {"error":{"code":"unauthorized","message":"missing bearer token"}}
 ```
+
+### Авторизация
+
+- Регистрация: email приводится к нижнему регистру без пробелов по краям (`User@Mail.ru` и `user@mail.ru` — один
+  пользователь), пароль от 8 символов и не длиннее 72 байт (ограничение bcrypt). В базе хранится только bcrypt-хеш пароля.
+- Вход: Auth проверяет пароль и выдаёт JWT, подписанный HS256 секретом `JWT_SECRET`. В токене `sub` — id пользователя,
+  `iat` и `exp`; срок жизни задаётся `JWT_TTL` (по умолчанию 24 часа). На неизвестный email и неверный пароль ответ
+  одинаковый, чтобы нельзя было проверить, зарегистрирован ли адрес.
+- Проверка: Gateway проверяет подпись и срок токена сам, тем же `JWT_SECRET`, без обращения к Auth.
+  Принимается только HS256 с заполненными `exp` и числовым `sub`. id пользователя из токена Gateway передаёт
+  в Ledger полем `user_id`, поэтому каждый пользователь видит только свои бюджеты, траты и отчёты.
+- Без токена, с испорченным, чужим или истёкшим токеном — 401 `unauthorized` с заголовком `WWW-Authenticate: Bearer`.
+  Без токена работают только `GET /ping`, `POST /api/auth/register` и `POST /api/auth/login`.
+
+`JWT_SECRET` обязателен и должен быть не короче 32 байт, иначе Auth и Gateway не запустятся.
 
 ### Бюджет
 
@@ -168,18 +231,18 @@ date,amount,category,description
 {"error": {"code": "validation_error", "message": "amount must be positive"}}
 ```
 
-Gateway сам проверяет формат запроса (JSON, сумма, дата) и отвечает 400. Остальные ошибки приходят от Ledger
-gRPC-кодом и переводятся в HTTP-статус:
+Gateway сам проверяет токен (401) и формат запроса (JSON, сумма, дата) и отвечает 400. Остальные ошибки приходят
+от Ledger или Auth gRPC-кодом и переводятся в HTTP-статус:
 
 | gRPC-код | HTTP | `code` | Когда |
 |---|---|---|---|
-| `InvalidArgument` | 400 | `validation_error` | данные не прошли проверку в Ledger |
-| `Unauthenticated` | 401 | `unauthorized` | пока не используется, появится вместе с JWT |
+| `InvalidArgument` | 400 | `validation_error` | данные не прошли проверку в Ledger или Auth |
+| `Unauthenticated` | 401 | `unauthorized` | неверный email или пароль при входе |
 | `NotFound` | 404 | `not_found` | пока не используется |
-| `AlreadyExists` | 409 | `already_exists` | пока не используется |
+| `AlreadyExists` | 409 | `already_exists` | email уже зарегистрирован |
 | `FailedPrecondition` | 409 | `conflict` | транзакция превышает бюджет категории |
-| `Unavailable` | 503 | `unavailable` | Ledger не запущен или недоступен |
-| `DeadlineExceeded` | 504 | `timeout` | Ledger не ответил вовремя |
+| `Unavailable` | 503 | `unavailable` | Ledger или Auth не запущен или недоступен |
+| `DeadlineExceeded` | 504 | `timeout` | Ledger или Auth не ответил вовремя |
 | остальные | 500 | `internal_error` | |
 
 Для 5xx клиент получает общее сообщение, а подробности (текст ошибки, адрес сервиса) пишутся только в лог Gateway.
@@ -191,7 +254,9 @@ gRPC-кодом и переводятся в HTTP-статус:
 
 | Переменная | По умолчанию | Назначение |
 |---|---|---|
-| `POSTGRES_DSN` | — (обязательна) | подключение Ledger к PostgreSQL |
+| `POSTGRES_DSN` | — (обязательна) | подключение Ledger и Auth к PostgreSQL |
+| `JWT_SECRET` | — (обязательна, от 32 байт) | секрет HS256: Auth подписывает токены, Gateway проверяет |
+| `JWT_TTL` | `24h` | срок жизни токена |
 | `REDIS_ADDR` | `localhost:6379` | адрес Redis |
 | `REDIS_DB` | `0` | номер базы Redis |
 | `REDIS_PASSWORD` | пусто | пароль Redis |
@@ -199,6 +264,8 @@ gRPC-кодом и переводятся в HTTP-статус:
 | `HTTP_ADDR` | `:8080` | адрес HTTP-сервера Gateway |
 | `LEDGER_GRPC_ADDR` | `:9090` в Ledger, `localhost:9090` в Gateway | адрес, который слушает Ledger и к которому подключается Gateway |
 | `LEDGER_TIMEOUT` | `5s` | сколько Gateway ждёт ответа Ledger; если соединения так и нет — 503, если Ledger на связи, но не ответил — 504 |
+| `AUTH_GRPC_ADDR` | `:9091` в Auth, `localhost:9091` в Gateway | адрес, который слушает Auth и к которому подключается Gateway |
+| `AUTH_TIMEOUT` | `5s` | то же, что `LEDGER_TIMEOUT`, для вызовов Auth |
 | `LOG_LEVEL` | `info` | уровень логов (`debug`, `info`, `warn`, `error`) |
 | `TEST_POSTGRES_DSN` | — | база для интеграционных тестов |
 
@@ -224,7 +291,8 @@ make test-integration   # то же + тесты репозиториев на p
 
 ## 6. gRPC и protobuf
 
-Описание сервиса лежит в `api/proto/ledger/v1/ledger.proto`. После изменения proto-файла код генерируется заново:
+Описания сервисов лежат в `api/proto/ledger/v1/ledger.proto` и `api/proto/auth/v1/auth.proto`.
+После изменения proto-файла код генерируется заново:
 
 ```bash
 make proto
