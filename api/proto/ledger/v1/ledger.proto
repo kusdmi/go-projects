@@ -16,6 +16,9 @@ service LedgerService {
   rpc GetReportSummary(GetReportSummaryRequest) returns (GetReportSummaryResponse);
   // Транзакции за период одним CSV-файлом: колонки date,amount,category,description.
   rpc ExportTransactions(ExportTransactionsRequest) returns (ExportTransactionsResponse);
+  // Импорт транзакций из CSV в том же формате, что и экспорт, заголовок обязателен.
+  // Ошибки отдельных строк (формат, превышение бюджета) возвращаются в ответе, а не статусом.
+  rpc ImportTransactions(ImportTransactionsRequest) returns (ImportTransactionsResponse);
 }
 
 message Transaction {
@@ -111,4 +114,22 @@ message ExportTransactionsRequest {
 
 message ExportTransactionsResponse {
   bytes csv = 1;
+}
+
+message ImportTransactionsRequest {
+  int64 user_id = 1;
+  bytes csv = 2;
+}
+
+// Строка CSV, которая не сохранена. line считается с 1, заголовок — строка 1.
+message ImportError {
+  int32 line = 1;
+  string error = 2;
+}
+
+message ImportTransactionsResponse {
+  int32 total = 1;
+  int32 imported = 2;
+  int32 failed = 3;
+  repeated ImportError errors = 4;
 }
