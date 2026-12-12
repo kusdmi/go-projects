@@ -92,10 +92,12 @@ func newBudgetResponse(b client.Budget) BudgetResponse {
 	return BudgetResponse{Category: b.Category, Limit: amountJSON(b.Limit)}
 }
 
-// ReportResponse — сводка за период. Для категорий без бюджета limit и percent не выводятся.
+// ReportResponse — сводка за период. limit — месячный лимит × months (число календарных
+// месяцев периода). Для категорий без бюджета limit и percent не выводятся.
 type ReportResponse struct {
 	From       string                    `json:"from"`
 	To         string                    `json:"to"`
+	Months     int                       `json:"months"`
 	Categories []CategorySummaryResponse `json:"categories"`
 	Total      json.Number               `json:"total"`
 }
@@ -111,6 +113,7 @@ func newReportResponse(r client.Report) ReportResponse {
 	res := ReportResponse{
 		From:       r.From,
 		To:         r.To,
+		Months:     r.Months,
 		Total:      amountJSON(r.Total),
 		Categories: make([]CategorySummaryResponse, 0, len(r.Categories)),
 	}

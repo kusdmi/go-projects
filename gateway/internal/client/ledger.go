@@ -37,10 +37,12 @@ type CategorySummary struct {
 	Percent   float64
 }
 
-// Report — сводка трат за период, суммы в копейках.
+// Report — сводка трат за период, суммы в копейках. Limit категорий — лимит на весь период
+// (месячный лимит × Months).
 type Report struct {
 	From       string
 	To         string
+	Months     int
 	Categories []CategorySummary
 	Total      int64
 }
@@ -130,6 +132,7 @@ func (l *Ledger) GetReportSummary(ctx context.Context, userID int64, from, to st
 	report := Report{
 		From:       resp.GetFrom(),
 		To:         resp.GetTo(),
+		Months:     int(resp.GetMonths()),
 		Total:      resp.GetTotal(),
 		Categories: make([]CategorySummary, 0, len(resp.GetCategories())),
 	}

@@ -49,7 +49,7 @@ func (f *fakeLedger) ListBudgets(context.Context, int64) ([]domain.Budget, error
 }
 
 func (f *fakeLedger) GetReportSummary(_ context.Context, _ int64, from, to string) (domain.Report, error) {
-	return domain.Report{From: from, To: to, Total: 75050, Categories: []domain.CategorySummary{
+	return domain.Report{From: from, To: to, Months: 1, Total: 75050, Categories: []domain.CategorySummary{
 		{Category: "food", Spent: 45050, Limit: 100000, Percent: 45.05},
 		{Category: "taxi", Spent: 30000},
 	}}, f.err
@@ -144,7 +144,7 @@ func TestGetReportSummary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if resp.GetFrom() != "2025-09-01" || resp.GetTo() != "2025-09-30" || resp.GetTotal() != 75050 {
+	if resp.GetFrom() != "2025-09-01" || resp.GetTo() != "2025-09-30" || resp.GetMonths() != 1 || resp.GetTotal() != 75050 {
 		t.Errorf("unexpected report header: %v", resp)
 	}
 	cats := resp.GetCategories()

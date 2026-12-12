@@ -51,7 +51,7 @@ func (s *fakeServer) ListBudgets(ctx context.Context, req *ledgerv1.ListBudgetsR
 
 func (s *fakeServer) GetReportSummary(_ context.Context, req *ledgerv1.GetReportSummaryRequest) (*ledgerv1.GetReportSummaryResponse, error) {
 	s.lastUserID = req.GetUserId()
-	return &ledgerv1.GetReportSummaryResponse{From: req.GetFrom(), To: req.GetTo(), Total: 75050, Categories: []*ledgerv1.CategorySummary{
+	return &ledgerv1.GetReportSummaryResponse{From: req.GetFrom(), To: req.GetTo(), Months: 1, Total: 75050, Categories: []*ledgerv1.CategorySummary{
 		{Category: "food", Spent: 45050, HasBudget: true, Limit: 100000, Percent: 45.05},
 		{Category: "taxi", Spent: 30000},
 	}}, nil
@@ -173,7 +173,7 @@ func TestGetReportSummary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	want := Report{From: "2025-09-01", To: "2025-09-30", Total: 75050, Categories: []CategorySummary{
+	want := Report{From: "2025-09-01", To: "2025-09-30", Months: 1, Total: 75050, Categories: []CategorySummary{
 		{Category: "food", Spent: 45050, HasBudget: true, Limit: 100000, Percent: 45.05},
 		{Category: "taxi", Spent: 30000},
 	}}

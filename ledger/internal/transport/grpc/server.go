@@ -99,6 +99,7 @@ func (h *Handler) GetReportSummary(ctx context.Context, req *ledgerv1.GetReportS
 	res := &ledgerv1.GetReportSummaryResponse{
 		From:       report.From,
 		To:         report.To,
+		Months:     int32(report.Months),
 		Total:      report.Total,
 		Categories: make([]*ledgerv1.CategorySummary, 0, len(report.Categories)),
 	}

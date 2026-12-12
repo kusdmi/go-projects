@@ -59,9 +59,9 @@ func (s *Service) cachedReport(ctx context.Context, key string) (domain.Report, 
 		return domain.Report{}, false
 	}
 
-	// Пустой From — значение в старом формате (до отчёта с бюджетами), его пересчитываем.
+	// Months == 0 — значение, записанное прошлой версией сервиса, его пересчитываем.
 	var report domain.Report
-	if err := json.Unmarshal(data, &report); err != nil || report.From == "" {
+	if err := json.Unmarshal(data, &report); err != nil || report.Months == 0 {
 		slog.Warn("cache value is broken", "key", key, "err", err)
 		return domain.Report{}, false
 	}

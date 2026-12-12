@@ -624,7 +624,7 @@ type CategorySummary struct {
 	Category  string                 `protobuf:"bytes,1,opt,name=category,proto3" json:"category,omitempty"`
 	Spent     int64                  `protobuf:"varint,2,opt,name=spent,proto3" json:"spent,omitempty"`
 	HasBudget bool                   `protobuf:"varint,3,opt,name=has_budget,json=hasBudget,proto3" json:"has_budget,omitempty"`
-	// Месячный лимит бюджета.
+	// Лимит на период: месячный лимит, умноженный на months из ответа.
 	Limit int64 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
 	// Процент использования лимита, округлён до сотых.
 	Percent       float64 `protobuf:"fixed64,5,opt,name=percent,proto3" json:"percent,omitempty"`
@@ -698,11 +698,13 @@ func (x *CategorySummary) GetPercent() float64 {
 }
 
 type GetReportSummaryResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	From          string                 `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`
-	To            string                 `protobuf:"bytes,3,opt,name=to,proto3" json:"to,omitempty"`
-	Categories    []*CategorySummary     `protobuf:"bytes,4,rep,name=categories,proto3" json:"categories,omitempty"`
-	Total         int64                  `protobuf:"varint,5,opt,name=total,proto3" json:"total,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	From       string                 `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`
+	To         string                 `protobuf:"bytes,3,opt,name=to,proto3" json:"to,omitempty"`
+	Categories []*CategorySummary     `protobuf:"bytes,4,rep,name=categories,proto3" json:"categories,omitempty"`
+	Total      int64                  `protobuf:"varint,5,opt,name=total,proto3" json:"total,omitempty"`
+	// Сколько календарных месяцев затрагивает период.
+	Months        int32 `protobuf:"varint,6,opt,name=months,proto3" json:"months,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -761,6 +763,13 @@ func (x *GetReportSummaryResponse) GetCategories() []*CategorySummary {
 func (x *GetReportSummaryResponse) GetTotal() int64 {
 	if x != nil {
 		return x.Total
+	}
+	return 0
+}
+
+func (x *GetReportSummaryResponse) GetMonths() int32 {
+	if x != nil {
+		return x.Months
 	}
 	return 0
 }
@@ -917,14 +926,15 @@ const file_ledger_v1_ledger_proto_rawDesc = "" +
 	"\n" +
 	"has_budget\x18\x03 \x01(\bR\thasBudget\x12\x14\n" +
 	"\x05limit\x18\x04 \x01(\x03R\x05limit\x12\x18\n" +
-	"\apercent\x18\x05 \x01(\x01R\apercent\"\xa9\x01\n" +
+	"\apercent\x18\x05 \x01(\x01R\apercent\"\xc1\x01\n" +
 	"\x18GetReportSummaryResponse\x12\x12\n" +
 	"\x04from\x18\x02 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x03 \x01(\tR\x02to\x12:\n" +
 	"\n" +
 	"categories\x18\x04 \x03(\v2\x1a.ledger.v1.CategorySummaryR\n" +
 	"categories\x12\x14\n" +
-	"\x05total\x18\x05 \x01(\x03R\x05totalJ\x04\b\x01\x10\x02R\x11spent_by_category\"X\n" +
+	"\x05total\x18\x05 \x01(\x03R\x05total\x12\x16\n" +
+	"\x06months\x18\x06 \x01(\x05R\x06monthsJ\x04\b\x01\x10\x02R\x11spent_by_category\"X\n" +
 	"\x19ExportTransactionsRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\x03R\x06userId\x12\x12\n" +
 	"\x04from\x18\x02 \x01(\tR\x04from\x12\x0e\n" +

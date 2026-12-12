@@ -52,7 +52,7 @@ func (f *fakeLedger) GetReportSummary(_ context.Context, _ int64, from, to strin
 	if f.listErr != nil {
 		return client.Report{}, f.listErr
 	}
-	return client.Report{From: from, To: to, Total: 75050, Categories: []client.CategorySummary{
+	return client.Report{From: from, To: to, Months: 1, Total: 75050, Categories: []client.CategorySummary{
 		{Category: "food", Spent: 45050, HasBudget: true, Limit: 100000, Percent: 45.05},
 		{Category: "taxi", Spent: 30000},
 	}}, nil
@@ -310,7 +310,7 @@ func TestReportSummaryHandler(t *testing.T) {
 func TestReportSummaryFormat(t *testing.T) {
 	w := doRequest(t, NewRouter(&fakeLedger{}), http.MethodGet, "/api/reports/summary?from=2025-09-01&to=2025-09-30", "")
 
-	want := `{"from":"2025-09-01","to":"2025-09-30","categories":[` +
+	want := `{"from":"2025-09-01","to":"2025-09-30","months":1,"categories":[` +
 		`{"category":"food","spent":450.50,"limit":1000.00,"percent":45.05},` +
 		`{"category":"taxi","spent":300.00}],"total":750.50}`
 	if body := strings.TrimSpace(w.Body.String()); body != want {
