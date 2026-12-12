@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 
 	authv1 "example.com/finance/api/gen/auth/v1"
 )
@@ -25,10 +24,7 @@ type Auth struct {
 
 // NewAuth создаёт клиент с ленивым подключением, timeout ограничивает каждый вызов.
 func NewAuth(addr string, timeout time.Duration) (*Auth, error) {
-	conn, err := grpc.NewClient(addr,
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithUnaryInterceptor(timeoutInterceptor(timeout)),
-	)
+	conn, err := newConn(addr, timeout)
 	if err != nil {
 		return nil, fmt.Errorf("create auth client: %w", err)
 	}

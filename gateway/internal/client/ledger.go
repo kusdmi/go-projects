@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 
 	ledgerv1 "example.com/finance/api/gen/ledger/v1"
 )
@@ -64,10 +63,7 @@ type Ledger struct {
 // NewLedger создаёт клиент. Соединение устанавливается лениво, при первом вызове,
 // поэтому Gateway стартует, даже если Ledger ещё не поднялся. timeout ограничивает каждый вызов.
 func NewLedger(addr string, timeout time.Duration) (*Ledger, error) {
-	conn, err := grpc.NewClient(addr,
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithUnaryInterceptor(timeoutInterceptor(timeout)),
-	)
+	conn, err := newConn(addr, timeout)
 	if err != nil {
 		return nil, fmt.Errorf("create ledger client: %w", err)
 	}
