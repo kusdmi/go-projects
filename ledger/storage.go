@@ -75,7 +75,7 @@ func Reset() error {
 	_, err1 := db.DB.Exec("TRUNCATE TABLE expenses RESTART IDENTITY CASCADE")
 	// Очищаем таблицу бюджетов и сбрасываем счетчик ID
 	_, err2 := db.DB.Exec("TRUNCATE TABLE budgets RESTART IDENTITY CASCADE")
-	
+
 	if err1 != nil {
 		return err1
 	}
