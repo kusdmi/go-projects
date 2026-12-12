@@ -33,3 +33,7 @@ gateway/gateway
 ledger/ledger
 cover.out
 cover.html
+.claude/
+CLAUDE.md
+/docs/
+auth/auth
