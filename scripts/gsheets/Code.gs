@@ -269,11 +269,16 @@ function request_(method, url, body, token) {
     options.payload = JSON.stringify(body);
   }
   const res = UrlFetchApp.fetch(url, options);
-  return { code: res.getResponseCode(), data: parseJSON_(res.getContentText()) };
+  const code = res.getResponseCode();
+  const text = res.getContentText();
+  const data = parseJSON_(text);
+  if (data === null) {
+    throw new Error(notJSONText_(code, text));
+  }
+  return { code, data };
 }
 
-// errorText_ достаёт сообщение из единого формата ошибок Gateway. Если ответ не JSON
-// (например, туннель не достучался до Gateway), остаётся только HTTP-код.
+// errorText_ достаёт сообщение из единого формата ошибок Gateway.
 function errorText_(res) {
   const err = res.data && res.data.error;
   if (!err) {
@@ -283,6 +288,14 @@ function errorText_(res) {
     return 'Превышен бюджет (409): ' + err.message;
   }
   return 'Ошибка ' + res.code + ': ' + err.message;
+}
+
+// notJSONText_ описывает ответ, который пришёл не от Gateway: страница туннеля, 502 прокси
+// или неверный путь в API URL. Начала тела обычно хватает, чтобы понять, кто ответил.
+function notJSONText_(code, text) {
+  const start = text.replace(/\s+/g, ' ').trim().slice(0, 150);
+  return 'Ответ не JSON (HTTP ' + code + '), проверьте API URL на листе «' + SHEET_SETTINGS + '»: ' +
+    (start || 'пустое тело');
 }
 
 function parseJSON_(text) {
