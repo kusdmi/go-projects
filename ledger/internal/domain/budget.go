@@ -7,11 +7,15 @@ import (
 
 // Budget — месячный лимит трат по категории. Limit хранится в копейках.
 type Budget struct {
+	UserID   int64
 	Category string
 	Limit    int64
 }
 
 func (b Budget) Validate() error {
+	if b.UserID <= 0 {
+		return ErrUserRequired
+	}
 	if b.Category == "" {
 		return errors.New("budget category cannot be empty")
 	}
@@ -25,6 +29,7 @@ func (b Budget) Validate() error {
 }
 
 var (
+	ErrUserRequired   = errors.New("user id is required")
 	ErrBudgetNotFound = errors.New("budget not found")
 	ErrBudgetExceeded = errors.New("budget exceeded")
 )

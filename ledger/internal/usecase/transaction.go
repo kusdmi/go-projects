@@ -15,10 +15,10 @@ func (s *Service) AddTransaction(ctx context.Context, tx *domain.Transaction) er
 		return err
 	}
 
-	budget, err := s.budgets.Get(ctx, tx.Category)
+	budget, err := s.budgets.Get(ctx, tx.UserID, tx.Category)
 	switch {
 	case err == nil:
-		spent, err := s.transactions.CategorySpent(ctx, tx.Category)
+		spent, err := s.transactions.CategorySpent(ctx, tx.UserID, tx.Category)
 		if err != nil {
 			return fmt.Errorf("add transaction: %w", err)
 		}
@@ -37,8 +37,8 @@ func (s *Service) AddTransaction(ctx context.Context, tx *domain.Transaction) er
 	return nil
 }
 
-func (s *Service) ListTransactions(ctx context.Context) ([]domain.Transaction, error) {
-	txs, err := s.transactions.List(ctx)
+func (s *Service) ListTransactions(ctx context.Context, userID int64) ([]domain.Transaction, error) {
+	txs, err := s.transactions.List(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list transactions: %w", err)
 	}

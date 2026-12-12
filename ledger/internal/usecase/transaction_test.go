@@ -9,9 +9,11 @@ import (
 )
 
 func TestAddTransaction(t *testing.T) {
+	food := domain.Budget{UserID: 1, Category: "food", Limit: 500000}
+
 	tests := []struct {
 		name      string
-		budgets   map[string]domain.Budget
+		budgets   []domain.Budget
 		existing  []domain.Transaction
 		tx        domain.Transaction
 		wantErr   error
@@ -19,29 +21,42 @@ func TestAddTransaction(t *testing.T) {
 	}{
 		{
 			name:      "no budget for category",
-			tx:        domain.Transaction{Amount: 100, Category: "food", Date: "2025-09-10"},
+			tx:        domain.Transaction{UserID: 1, Amount: 10000, Category: "food", Date: "2025-09-10"},
 			wantSaved: 1,
 		},
 		{
 			name:      "within budget",
-			budgets:   map[string]domain.Budget{"food": {Category: "food", Limit: 5000}},
-			existing:  []domain.Transaction{{Amount: 1500, Category: "food"}},
-			tx:        domain.Transaction{Amount: 3500, Category: "food", Date: "2025-09-10"},
+			budgets:   []domain.Budget{food},
+			existing:  []domain.Transaction{{UserID: 1, Amount: 150000, Category: "food"}},
+			tx:        domain.Transaction{UserID: 1, Amount: 350000, Category: "food", Date: "2025-09-10"},
 			wantSaved: 2,
 		},
 		{
 			name:      "budget exceeded",
-			budgets:   map[string]domain.Budget{"food": {Category: "food", Limit: 5000}},
-			existing:  []domain.Transaction{{Amount: 1500, Category: "food"}},
-			tx:        domain.Transaction{Amount: 4000, Category: "food", Date: "2025-09-11"},
+			budgets:   []domain.Budget{food},
+			existing:  []domain.Transaction{{UserID: 1, Amount: 150000, Category: "food"}},
+			tx:        domain.Transaction{UserID: 1, Amount: 350001, Category: "food", Date: "2025-09-11"},
 			wantErr:   domain.ErrBudgetExceeded,
 			wantSaved: 1,
 		},
 		{
 			name:      "other category budget is ignored",
-			budgets:   map[string]domain.Budget{"food": {Category: "food", Limit: 100}},
-			tx:        domain.Transaction{Amount: 1000, Category: "taxi", Date: "2025-09-11"},
+			budgets:   []domain.Budget{{UserID: 1, Category: "food", Limit: 100}},
+			tx:        domain.Transaction{UserID: 1, Amount: 100000, Category: "taxi", Date: "2025-09-11"},
 			wantSaved: 1,
+		},
+		{
+			name:      "other user budget is ignored",
+			budgets:   []domain.Budget{{UserID: 2, Category: "food", Limit: 100}},
+			tx:        domain.Transaction{UserID: 1, Amount: 100000, Category: "food", Date: "2025-09-11"},
+			wantSaved: 1,
+		},
+		{
+			name:      "other user spending is ignored",
+			budgets:   []domain.Budget{food},
+			existing:  []domain.Transaction{{UserID: 2, Amount: 450000, Category: "food"}},
+			tx:        domain.Transaction{UserID: 1, Amount: 100000, Category: "food", Date: "2025-09-11"},
+			wantSaved: 2,
 		},
 	}
 
@@ -65,15 +80,26 @@ func TestAddTransaction(t *testing.T) {
 }
 
 func TestAddTransactionInvalid(t *testing.T) {
-	txs := &fakeTransactions{}
-	svc := New(&fakeBudgets{}, txs, &fakeCache{}, 0)
-
-	err := svc.AddTransaction(context.Background(), &domain.Transaction{Amount: -10, Category: "food"})
-	if err == nil {
-		t.Fatal("expected validation error, got nil")
+	tests := []struct {
+		name string
+		tx   domain.Transaction
+	}{
+		{"negative amount", domain.Transaction{UserID: 1, Amount: -1000, Category: "food"}},
+		{"no user", domain.Transaction{Amount: 1000, Category: "food"}},
 	}
-	if len(txs.items) != 0 {
-		t.Errorf("invalid transaction must not be saved")
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			txs := &fakeTransactions{}
+			svc := New(&fakeBudgets{}, txs, &fakeCache{}, 0)
+
+			if err := svc.AddTransaction(context.Background(), &tt.tx); err == nil {
+				t.Fatal("expected validation error, got nil")
+			}
+			if len(txs.items) != 0 {
+				t.Errorf("invalid transaction must not be saved")
+			}
+		})
 	}
 }
 
@@ -81,7 +107,7 @@ func TestAddTransactionBudgetLookupError(t *testing.T) {
 	dbErr := errors.New("connection refused")
 	svc := New(&fakeBudgets{err: dbErr}, &fakeTransactions{}, &fakeCache{}, 0)
 
-	err := svc.AddTransaction(context.Background(), &domain.Transaction{Amount: 10, Category: "food"})
+	err := svc.AddTransaction(context.Background(), &domain.Transaction{UserID: 1, Amount: 1000, Category: "food"})
 	if !errors.Is(err, dbErr) {
 		t.Fatalf("expected wrapped db error, got %v", err)
 	}

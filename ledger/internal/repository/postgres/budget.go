@@ -17,24 +17,28 @@ func NewBudgetRepository(db *sql.DB) *BudgetRepository {
 	return &BudgetRepository{db: db}
 }
 
-// Set создаёт бюджет категории или обновляет лимит существующего.
+// Set создаёт бюджет категории пользователя или обновляет лимит существующего.
 func (r *BudgetRepository) Set(ctx context.Context, b domain.Budget) error {
 	query := `
-		INSERT INTO budgets (category, limit_amount)
-		VALUES ($1, $2::numeric / 100)
-		ON CONFLICT (category) DO UPDATE
+		INSERT INTO budgets (user_id, category, limit_amount)
+		VALUES ($1, $2, $3::numeric / 100)
+		ON CONFLICT (user_id, category) DO UPDATE
 		SET limit_amount = EXCLUDED.limit_amount
 	`
-	if _, err := r.db.ExecContext(ctx, query, b.Category, b.Limit); err != nil {
+	if _, err := r.db.ExecContext(ctx, query, b.UserID, b.Category, b.Limit); err != nil {
 		return fmt.Errorf("upsert budget: %w", err)
 	}
 	return nil
 }
 
-func (r *BudgetRepository) Get(ctx context.Context, category string) (domain.Budget, error) {
-	var b domain.Budget
-	query := `SELECT category, (limit_amount * 100)::bigint FROM budgets WHERE category = $1`
-	err := r.db.QueryRowContext(ctx, query, category).Scan(&b.Category, &b.Limit)
+func (r *BudgetRepository) Get(ctx context.Context, userID int64, category string) (domain.Budget, error) {
+	b := domain.Budget{UserID: userID}
+	query := `
+		SELECT category, (limit_amount * 100)::bigint
+		FROM budgets
+		WHERE user_id = $1 AND category = $2
+	`
+	err := r.db.QueryRowContext(ctx, query, userID, category).Scan(&b.Category, &b.Limit)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Budget{}, domain.ErrBudgetNotFound
 	}
@@ -44,8 +48,14 @@ func (r *BudgetRepository) Get(ctx context.Context, category string) (domain.Bud
 	return b, nil
 }
 
-func (r *BudgetRepository) List(ctx context.Context) ([]domain.Budget, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT category, (limit_amount * 100)::bigint FROM budgets ORDER BY category`)
+func (r *BudgetRepository) List(ctx context.Context, userID int64) ([]domain.Budget, error) {
+	query := `
+		SELECT category, (limit_amount * 100)::bigint
+		FROM budgets
+		WHERE user_id = $1
+		ORDER BY category
+	`
+	rows, err := r.db.QueryContext(ctx, query, userID)
 	if err != nil {
 		return nil, fmt.Errorf("select budgets: %w", err)
 	}
@@ -53,7 +63,7 @@ func (r *BudgetRepository) List(ctx context.Context) ([]domain.Budget, error) {
 
 	var budgets []domain.Budget
 	for rows.Next() {
-		var b domain.Budget
+		b := domain.Budget{UserID: userID}
 		if err := rows.Scan(&b.Category, &b.Limit); err != nil {
 			return nil, fmt.Errorf("scan budget: %w", err)
 		}

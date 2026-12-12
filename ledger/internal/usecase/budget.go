@@ -17,12 +17,12 @@ func (s *Service) SetBudget(ctx context.Context, b domain.Budget) error {
 	return nil
 }
 
-func (s *Service) GetBudget(ctx context.Context, category string) (domain.Budget, error) {
-	return s.budgets.Get(ctx, category)
+func (s *Service) GetBudget(ctx context.Context, userID int64, category string) (domain.Budget, error) {
+	return s.budgets.Get(ctx, userID, category)
 }
 
-func (s *Service) ListBudgets(ctx context.Context) ([]domain.Budget, error) {
-	budgets, err := s.budgets.List(ctx)
+func (s *Service) ListBudgets(ctx context.Context, userID int64) ([]domain.Budget, error) {
+	budgets, err := s.budgets.List(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list budgets: %w", err)
 	}

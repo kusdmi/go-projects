@@ -8,6 +8,9 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/pressly/goose/v3"
 
 	"example.com/finance/ledger/internal/domain"
 )
@@ -51,31 +54,34 @@ func TestBudgetRepository(t *testing.T) {
 	repo := NewBudgetRepository(db)
 	ctx := context.Background()
 
-	if _, err := repo.Get(ctx, "food"); !errors.Is(err, domain.ErrBudgetNotFound) {
+	if _, err := repo.Get(ctx, 1, "food"); !errors.Is(err, domain.ErrBudgetNotFound) {
 		t.Fatalf("expected ErrBudgetNotFound, got %v", err)
 	}
 
-	if err := repo.Set(ctx, domain.Budget{Category: "food", Limit: 500000}); err != nil {
+	if err := repo.Set(ctx, domain.Budget{UserID: 1, Category: "food", Limit: 500000}); err != nil {
 		t.Fatalf("set budget: %v", err)
 	}
-	if err := repo.Set(ctx, domain.Budget{Category: "food", Limit: 700050}); err != nil {
+	if err := repo.Set(ctx, domain.Budget{UserID: 1, Category: "food", Limit: 700050}); err != nil {
 		t.Fatalf("upsert budget: %v", err)
 	}
+	if err := repo.Set(ctx, domain.Budget{UserID: 2, Category: "food", Limit: 100}); err != nil {
+		t.Fatalf("set budget of another user: %v", err)
+	}
 
-	b, err := repo.Get(ctx, "food")
+	b, err := repo.Get(ctx, 1, "food")
 	if err != nil {
 		t.Fatalf("get budget: %v", err)
 	}
-	if b.Limit != 700050 {
-		t.Errorf("expected limit 700050 after upsert, got %d", b.Limit)
+	if b.Limit != 700050 || b.UserID != 1 {
+		t.Errorf("expected user 1 limit 700050 after upsert, got %+v", b)
 	}
 
-	budgets, err := repo.List(ctx)
+	budgets, err := repo.List(ctx, 1)
 	if err != nil {
 		t.Fatalf("list budgets: %v", err)
 	}
 	if len(budgets) != 1 {
-		t.Errorf("expected 1 budget, got %d", len(budgets))
+		t.Errorf("expected 1 budget of user 1, got %d", len(budgets))
 	}
 }
 
@@ -85,31 +91,32 @@ func TestTransactionRepository(t *testing.T) {
 	ctx := context.Background()
 
 	txs := []domain.Transaction{
-		{Amount: 150050, Category: "food", Description: "lunch", Date: "2025-09-10"},
-		{Amount: 49950, Category: "food", Date: "2025-09-20"},
-		{Amount: 30000, Category: "taxi", Date: "2025-10-01"},
+		{UserID: 1, Amount: 150050, Category: "food", Description: "lunch", Date: "2025-09-10"},
+		{UserID: 1, Amount: 49950, Category: "food", Date: "2025-09-20"},
+		{UserID: 1, Amount: 30000, Category: "taxi", Date: "2025-10-01"},
+		{UserID: 2, Amount: 99900, Category: "food", Date: "2025-09-15"},
 	}
 	for i := range txs {
 		if err := repo.Add(ctx, &txs[i]); err != nil {
 			t.Fatalf("add transaction: %v", err)
 		}
-		if txs[i].ID == 0 {
-			t.Errorf("expected generated ID for transaction %d", i)
+		if txs[i].ID == 0 || txs[i].CreatedAt.IsZero() {
+			t.Errorf("expected generated ID and created_at for transaction %d, got %+v", i, txs[i])
 		}
 	}
 
-	list, err := repo.List(ctx)
+	list, err := repo.List(ctx, 1)
 	if err != nil {
 		t.Fatalf("list transactions: %v", err)
 	}
-	if len(list) != len(txs) {
-		t.Fatalf("expected %d transactions, got %d", len(txs), len(list))
+	if len(list) != 3 {
+		t.Fatalf("expected 3 transactions of user 1, got %d", len(list))
 	}
 	if last := list[len(list)-1]; last.Amount != 150050 || last.Date != "2025-09-10" || last.Description != "lunch" {
 		t.Errorf("unexpected oldest transaction: %+v", last)
 	}
 
-	spent, err := repo.CategorySpent(ctx, "food")
+	spent, err := repo.CategorySpent(ctx, 1, "food")
 	if err != nil {
 		t.Fatalf("category spent: %v", err)
 	}
@@ -117,11 +124,57 @@ func TestTransactionRepository(t *testing.T) {
 		t.Errorf("expected food spent 200000, got %d", spent)
 	}
 
-	summary, err := repo.SummaryByCategory(ctx, "2025-09-01", "2025-09-30")
+	summary, err := repo.SummaryByCategory(ctx, 1, "2025-09-01", "2025-09-30")
 	if err != nil {
 		t.Fatalf("summary: %v", err)
 	}
 	if len(summary) != 1 || summary["food"] != 200000 {
 		t.Errorf("unexpected summary: %v", summary)
+	}
+}
+
+// Миграция 00003 должна накатываться на базу, где уже есть строки, и откатываться обратно.
+func TestMigrationAddUserIDKeepsExistingRows(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+
+	if err := goose.DownTo(db, ".", 2); err != nil {
+		t.Fatalf("migrate down to 2: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := Migrate(db); err != nil {
+			t.Errorf("migrate back up: %v", err)
+		}
+	})
+
+	if _, err := db.Exec(`INSERT INTO budgets (category, limit_amount) VALUES ('food', 1000)`); err != nil {
+		t.Fatalf("insert old budget: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO expenses (amount, category, date) VALUES (100, 'food', '2025-09-01')`); err != nil {
+		t.Fatalf("insert old expense: %v", err)
+	}
+
+	if err := Migrate(db); err != nil {
+		t.Fatalf("migrate up with existing rows: %v", err)
+	}
+
+	var userID int64
+	var createdAt time.Time
+	if err := db.QueryRow(`SELECT user_id, created_at FROM expenses`).Scan(&userID, &createdAt); err != nil {
+		t.Fatalf("select old expense: %v", err)
+	}
+	if userID != 0 || createdAt.IsZero() {
+		t.Errorf("old expense: expected user_id 0 and created_at set, got %d, %v", userID, createdAt)
+	}
+	if err := db.QueryRow(`SELECT user_id FROM budgets`).Scan(&userID); err != nil {
+		t.Fatalf("select old budget: %v", err)
+	}
+	if userID != 0 {
+		t.Errorf("old budget: expected user_id 0, got %d", userID)
+	}
+
+	repo := NewBudgetRepository(db)
+	if err := repo.Set(ctx, domain.Budget{UserID: 1, Category: "food", Limit: 500000}); err != nil {
+		t.Errorf("new user must be able to have the same category as old rows: %v", err)
 	}
 }

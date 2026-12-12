@@ -7,9 +7,9 @@ import (
 	"log/slog"
 )
 
-// GetReportSummary возвращает суммы расходов по категориям за период в копейках, результат кешируется.
-func (s *Service) GetReportSummary(ctx context.Context, from, to string) (map[string]int64, error) {
-	key := fmt.Sprintf("report:summary:%s:%s", from, to)
+// GetReportSummary возвращает траты пользователя по категориям за период в копейках, результат кешируется.
+func (s *Service) GetReportSummary(ctx context.Context, userID int64, from, to string) (map[string]int64, error) {
+	key := fmt.Sprintf("report:summary:%d:%s:%s", userID, from, to)
 
 	if summary, ok := s.cachedSummary(ctx, key); ok {
 		slog.Info("cache hit", "key", key)
@@ -17,7 +17,7 @@ func (s *Service) GetReportSummary(ctx context.Context, from, to string) (map[st
 	}
 	slog.Info("cache miss", "key", key)
 
-	summary, err := s.transactions.SummaryByCategory(ctx, from, to)
+	summary, err := s.transactions.SummaryByCategory(ctx, userID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("report summary: %w", err)
 	}

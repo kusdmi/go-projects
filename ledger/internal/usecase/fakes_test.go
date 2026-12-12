@@ -8,33 +8,33 @@ import (
 )
 
 type fakeBudgets struct {
-	items map[string]domain.Budget
+	items []domain.Budget
 	err   error
 }
 
 func (f *fakeBudgets) Set(_ context.Context, b domain.Budget) error {
-	if f.items == nil {
-		f.items = make(map[string]domain.Budget)
-	}
-	f.items[b.Category] = b
+	f.items = append(f.items, b)
 	return f.err
 }
 
-func (f *fakeBudgets) Get(_ context.Context, category string) (domain.Budget, error) {
+func (f *fakeBudgets) Get(_ context.Context, userID int64, category string) (domain.Budget, error) {
 	if f.err != nil {
 		return domain.Budget{}, f.err
 	}
-	b, ok := f.items[category]
-	if !ok {
-		return domain.Budget{}, domain.ErrBudgetNotFound
+	for _, b := range f.items {
+		if b.UserID == userID && b.Category == category {
+			return b, nil
+		}
 	}
-	return b, nil
+	return domain.Budget{}, domain.ErrBudgetNotFound
 }
 
-func (f *fakeBudgets) List(context.Context) ([]domain.Budget, error) {
+func (f *fakeBudgets) List(_ context.Context, userID int64) ([]domain.Budget, error) {
 	var res []domain.Budget
 	for _, b := range f.items {
-		res = append(res, b)
+		if b.UserID == userID {
+			res = append(res, b)
+		}
 	}
 	return res, f.err
 }
@@ -51,21 +51,27 @@ func (f *fakeTransactions) Add(_ context.Context, tx *domain.Transaction) error 
 	return nil
 }
 
-func (f *fakeTransactions) List(context.Context) ([]domain.Transaction, error) {
-	return f.items, nil
+func (f *fakeTransactions) List(_ context.Context, userID int64) ([]domain.Transaction, error) {
+	var res []domain.Transaction
+	for _, tx := range f.items {
+		if tx.UserID == userID {
+			res = append(res, tx)
+		}
+	}
+	return res, nil
 }
 
-func (f *fakeTransactions) CategorySpent(_ context.Context, category string) (int64, error) {
+func (f *fakeTransactions) CategorySpent(_ context.Context, userID int64, category string) (int64, error) {
 	var spent int64
 	for _, tx := range f.items {
-		if tx.Category == category {
+		if tx.UserID == userID && tx.Category == category {
 			spent += tx.Amount
 		}
 	}
 	return spent, nil
 }
 
-func (f *fakeTransactions) SummaryByCategory(context.Context, string, string) (map[string]int64, error) {
+func (f *fakeTransactions) SummaryByCategory(context.Context, int64, string, string) (map[string]int64, error) {
 	f.summaryCalls++
 	return f.summary, nil
 }

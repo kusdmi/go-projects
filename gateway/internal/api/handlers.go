@@ -12,10 +12,18 @@ import (
 // Ledger — операции сервиса Ledger, которые нужны HTTP-хендлерам.
 type Ledger interface {
 	AddTransaction(ctx context.Context, tx *ledger.Transaction) error
-	ListTransactions(ctx context.Context) ([]ledger.Transaction, error)
+	ListTransactions(ctx context.Context, userID int64) ([]ledger.Transaction, error)
 	SetBudget(ctx context.Context, b ledger.Budget) error
-	ListBudgets(ctx context.Context) ([]ledger.Budget, error)
-	GetReportSummary(ctx context.Context, from, to string) (map[string]int64, error)
+	ListBudgets(ctx context.Context, userID int64) ([]ledger.Budget, error)
+	GetReportSummary(ctx context.Context, userID int64, from, to string) (map[string]int64, error)
+}
+
+// Пока в Gateway нет авторизации, все запросы выполняются от одного пользователя.
+// Когда появится JWT, user_id будет браться из токена.
+const defaultUserID int64 = 1
+
+func userID(*http.Request) int64 {
+	return defaultUserID
 }
 
 type Handler struct {
@@ -54,6 +62,7 @@ func (h *Handler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	tx.UserID = userID(r)
 	if err := tx.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -72,7 +81,7 @@ func (h *Handler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ListTransactions(w http.ResponseWriter, r *http.Request) {
-	txs, err := h.ledger.ListTransactions(r.Context())
+	txs, err := h.ledger.ListTransactions(r.Context(), userID(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list transactions")
 		return
@@ -97,6 +106,7 @@ func (h *Handler) CreateBudget(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	b.UserID = userID(r)
 	if err := b.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -111,7 +121,7 @@ func (h *Handler) CreateBudget(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ListBudgets(w http.ResponseWriter, r *http.Request) {
-	bs, err := h.ledger.ListBudgets(r.Context())
+	bs, err := h.ledger.ListBudgets(r.Context(), userID(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list budgets")
 		return
@@ -132,7 +142,7 @@ func (h *Handler) GetReportSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	summary, err := h.ledger.GetReportSummary(r.Context(), from, to)
+	summary, err := h.ledger.GetReportSummary(r.Context(), userID(r), from, to)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to get report summary")
 		return

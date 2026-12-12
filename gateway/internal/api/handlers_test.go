@@ -30,7 +30,7 @@ func (f *fakeLedger) AddTransaction(_ context.Context, tx *ledger.Transaction) e
 	return nil
 }
 
-func (f *fakeLedger) ListTransactions(context.Context) ([]ledger.Transaction, error) {
+func (f *fakeLedger) ListTransactions(context.Context, int64) ([]ledger.Transaction, error) {
 	return f.txs, f.listErr
 }
 
@@ -39,11 +39,11 @@ func (f *fakeLedger) SetBudget(_ context.Context, b ledger.Budget) error {
 	return nil
 }
 
-func (f *fakeLedger) ListBudgets(context.Context) ([]ledger.Budget, error) {
+func (f *fakeLedger) ListBudgets(context.Context, int64) ([]ledger.Budget, error) {
 	return f.budgets, f.listErr
 }
 
-func (f *fakeLedger) GetReportSummary(context.Context, string, string) (map[string]int64, error) {
+func (f *fakeLedger) GetReportSummary(context.Context, int64, string, string) (map[string]int64, error) {
 	return map[string]int64{"food": 45050}, nil
 }
 
@@ -78,8 +78,8 @@ func TestBudgetHandlers(t *testing.T) {
 		if ct := w.Header().Get("Content-Type"); !strings.Contains(ct, "application/json") {
 			t.Errorf("expected application/json, got %s", ct)
 		}
-		if len(fake.budgets) != 1 || fake.budgets[0].Limit != 500000 {
-			t.Errorf("expected budget with limit 500000 kopecks, got %+v", fake.budgets)
+		if len(fake.budgets) != 1 || fake.budgets[0].Limit != 500000 || fake.budgets[0].UserID != defaultUserID {
+			t.Errorf("expected budget of default user with limit 500000 kopecks, got %+v", fake.budgets)
 		}
 	})
 
