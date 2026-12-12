@@ -1,9 +1,10 @@
-MODULES := ./gateway/... ./ledger/...
+MODULES := ./api/... ./gateway/... ./ledger/...
+BUF := go run github.com/bufbuild/buf/cmd/buf@v1.76.0
 
 # TEST_POSTGRES_DSN для test-integration берём из .env, если он есть.
 -include .env
 
-.PHONY: build vet fmt test test-integration up down logs
+.PHONY: build vet fmt proto test test-integration up down logs
 
 build:
 	go build $(MODULES)
@@ -12,7 +13,11 @@ vet:
 	go vet $(MODULES)
 
 fmt:
-	@out=$$(gofmt -l gateway ledger); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+	@out=$$(gofmt -l api gateway ledger); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+
+# Генерирует Go-код из api/proto в api/gen. Сгенерированный код коммитится.
+proto:
+	cd api && $(BUF) lint && $(BUF) generate
 
 test:
 	go test -race -count=1 -coverprofile=cover.out $(MODULES)

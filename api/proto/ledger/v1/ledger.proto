@@ -1,0 +1,80 @@
+syntax = "proto3";
+
+package ledger.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "example.com/finance/api/gen/ledger/v1;ledgerv1";
+
+// Суммы передаются в копейках, даты — строками YYYY-MM-DD.
+// user_id заполняет Gateway, клиент его не передаёт.
+service LedgerService {
+  rpc CreateTransaction(CreateTransactionRequest) returns (CreateTransactionResponse);
+  rpc ListTransactions(ListTransactionsRequest) returns (ListTransactionsResponse);
+  rpc SetBudget(SetBudgetRequest) returns (SetBudgetResponse);
+  rpc ListBudgets(ListBudgetsRequest) returns (ListBudgetsResponse);
+  rpc GetReportSummary(GetReportSummaryRequest) returns (GetReportSummaryResponse);
+}
+
+message Transaction {
+  int64 id = 1;
+  int64 amount = 2;
+  string category = 3;
+  string description = 4;
+  string date = 5;
+  google.protobuf.Timestamp created_at = 6;
+}
+
+message Budget {
+  string category = 1;
+  int64 limit = 2;
+}
+
+message CreateTransactionRequest {
+  int64 user_id = 1;
+  int64 amount = 2;
+  string category = 3;
+  string description = 4;
+  string date = 5;
+}
+
+message CreateTransactionResponse {
+  Transaction transaction = 1;
+}
+
+message ListTransactionsRequest {
+  int64 user_id = 1;
+}
+
+message ListTransactionsResponse {
+  repeated Transaction transactions = 1;
+}
+
+message SetBudgetRequest {
+  int64 user_id = 1;
+  string category = 2;
+  int64 limit = 3;
+}
+
+message SetBudgetResponse {
+  Budget budget = 1;
+}
+
+message ListBudgetsRequest {
+  int64 user_id = 1;
+}
+
+message ListBudgetsResponse {
+  repeated Budget budgets = 1;
+}
+
+message GetReportSummaryRequest {
+  int64 user_id = 1;
+  string from = 2;
+  string to = 3;
+}
+
+message GetReportSummaryResponse {
+  // Траты по категориям за период в копейках.
+  map<string, int64> spent_by_category = 1;
+}
