@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -89,6 +90,39 @@ func (r CreateBudgetRequest) toClient() (client.Budget, error) {
 
 func newBudgetResponse(b client.Budget) BudgetResponse {
 	return BudgetResponse{Category: b.Category, Limit: amountJSON(b.Limit)}
+}
+
+// ReportResponse — сводка за период. Для категорий без бюджета limit и percent не выводятся.
+type ReportResponse struct {
+	From       string                    `json:"from"`
+	To         string                    `json:"to"`
+	Categories []CategorySummaryResponse `json:"categories"`
+	Total      json.Number               `json:"total"`
+}
+
+type CategorySummaryResponse struct {
+	Category string      `json:"category"`
+	Spent    json.Number `json:"spent"`
+	Limit    json.Number `json:"limit,omitempty"`
+	Percent  json.Number `json:"percent,omitempty"`
+}
+
+func newReportResponse(r client.Report) ReportResponse {
+	res := ReportResponse{
+		From:       r.From,
+		To:         r.To,
+		Total:      amountJSON(r.Total),
+		Categories: make([]CategorySummaryResponse, 0, len(r.Categories)),
+	}
+	for _, c := range r.Categories {
+		item := CategorySummaryResponse{Category: c.Category, Spent: amountJSON(c.Spent)}
+		if c.HasBudget {
+			item.Limit = amountJSON(c.Limit)
+			item.Percent = json.Number(strconv.FormatFloat(c.Percent, 'f', 2, 64))
+		}
+		res.Categories = append(res.Categories, item)
+	}
+	return res
 }
 
 func isDate(s string) bool {

@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"net"
+	"reflect"
 	"testing"
 	"time"
 
@@ -46,6 +47,14 @@ func (s *fakeServer) ListBudgets(ctx context.Context, req *ledgerv1.ListBudgetsR
 		}
 	}
 	return &ledgerv1.ListBudgetsResponse{Budgets: []*ledgerv1.Budget{{Category: "food", Limit: 500000}}}, nil
+}
+
+func (s *fakeServer) GetReportSummary(_ context.Context, req *ledgerv1.GetReportSummaryRequest) (*ledgerv1.GetReportSummaryResponse, error) {
+	s.lastUserID = req.GetUserId()
+	return &ledgerv1.GetReportSummaryResponse{From: req.GetFrom(), To: req.GetTo(), Total: 75050, Categories: []*ledgerv1.CategorySummary{
+		{Category: "food", Spent: 45050, HasBudget: true, Limit: 100000, Percent: 45.05},
+		{Category: "taxi", Spent: 30000},
+	}}, nil
 }
 
 // newTestLedger поднимает fakeServer в памяти через bufconn и возвращает клиент к нему.
@@ -148,5 +157,22 @@ func TestUnreachableLedgerIsUnavailable(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Errorf("call must be limited by timeout, took %v", elapsed)
+	}
+}
+
+func TestGetReportSummary(t *testing.T) {
+	srv := &fakeServer{}
+	l := newTestLedger(t, srv)
+
+	report, err := l.GetReportSummary(context.Background(), 3, "2025-09-01", "2025-09-30")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := Report{From: "2025-09-01", To: "2025-09-30", Total: 75050, Categories: []CategorySummary{
+		{Category: "food", Spent: 45050, HasBudget: true, Limit: 100000, Percent: 45.05},
+		{Category: "taxi", Spent: 30000},
+	}}
+	if srv.lastUserID != 3 || !reflect.DeepEqual(report, want) {
+		t.Errorf("unexpected report for user %d: %+v", srv.lastUserID, report)
 	}
 }

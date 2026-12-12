@@ -9,27 +9,36 @@ import (
 	"example.com/finance/ledger/internal/domain"
 )
 
-// GetReportSummary возвращает траты пользователя по категориям за период в копейках, результат кешируется.
-func (s *Service) GetReportSummary(ctx context.Context, userID int64, from, to string) (map[string]int64, error) {
+// GetReportSummary возвращает отчёт пользователя за период: траты по категориям,
+// лимит и процент для категорий с бюджетом, общий итог. Результат кешируется.
+func (s *Service) GetReportSummary(ctx context.Context, userID int64, from, to string) (domain.Report, error) {
 	if userID <= 0 {
-		return nil, domain.ErrUserRequired
+		return domain.Report{}, domain.ErrUserRequired
 	}
-	key := fmt.Sprintf("report:summary:%d:%s:%s", userID, from, to)
+	if err := domain.ValidatePeriod(from, to); err != nil {
+		return domain.Report{}, err
+	}
 
-	if summary, ok := s.cachedSummary(ctx, key); ok {
+	key := fmt.Sprintf("report:summary:%d:%s:%s", userID, from, to)
+	if report, ok := s.cachedReport(ctx, key); ok {
 		slog.Info("cache hit", "key", key)
-		return summary, nil
+		return report, nil
 	}
 	slog.Info("cache miss", "key", key)
 
-	summary, err := s.transactions.SummaryByCategory(ctx, userID, from, to)
+	spent, err := s.transactions.SummaryByCategory(ctx, userID, from, to)
 	if err != nil {
-		return nil, fmt.Errorf("report summary: %w", err)
+		return domain.Report{}, fmt.Errorf("report summary: %w", err)
 	}
-
-	data, err := json.Marshal(summary)
+	budgets, err := s.budgets.List(ctx, userID)
 	if err != nil {
-		return nil, fmt.Errorf("marshal report summary: %w", err)
+		return domain.Report{}, fmt.Errorf("report summary: %w", err)
+	}
+	report := domain.BuildReport(from, to, spent, budgets)
+
+	data, err := json.Marshal(report)
+	if err != nil {
+		return domain.Report{}, fmt.Errorf("marshal report summary: %w", err)
 	}
 	if err := s.reportCache.Set(ctx, key, data, s.reportTTL); err != nil {
 		slog.Warn("cache set failed", "key", key, "err", err)
@@ -37,23 +46,24 @@ func (s *Service) GetReportSummary(ctx context.Context, userID int64, from, to s
 		slog.Info("cache set", "key", key, "ttl", s.reportTTL.String())
 	}
 
-	return summary, nil
+	return report, nil
 }
 
-func (s *Service) cachedSummary(ctx context.Context, key string) (map[string]int64, bool) {
+func (s *Service) cachedReport(ctx context.Context, key string) (domain.Report, bool) {
 	data, ok, err := s.reportCache.Get(ctx, key)
 	if err != nil {
 		slog.Warn("cache get failed", "key", key, "err", err)
-		return nil, false
+		return domain.Report{}, false
 	}
 	if !ok {
-		return nil, false
+		return domain.Report{}, false
 	}
 
-	var summary map[string]int64
-	if err := json.Unmarshal(data, &summary); err != nil {
+	// Пустой From — значение в старом формате (до отчёта с бюджетами), его пересчитываем.
+	var report domain.Report
+	if err := json.Unmarshal(data, &report); err != nil || report.From == "" {
 		slog.Warn("cache value is broken", "key", key, "err", err)
-		return nil, false
+		return domain.Report{}, false
 	}
-	return summary, true
+	return report, true
 }

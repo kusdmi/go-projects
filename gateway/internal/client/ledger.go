@@ -28,6 +28,23 @@ type Budget struct {
 	Limit    int64
 }
 
+// CategorySummary — траты по категории за период. Limit и Percent заполнены, если HasBudget.
+type CategorySummary struct {
+	Category  string
+	Spent     int64
+	HasBudget bool
+	Limit     int64
+	Percent   float64
+}
+
+// Report — сводка трат за период, суммы в копейках.
+type Report struct {
+	From       string
+	To         string
+	Categories []CategorySummary
+	Total      int64
+}
+
 // Ledger вызывает LedgerService. Ошибки возвращаются без обёртки,
 // чтобы gRPC-статус дошёл до httperr как есть.
 type Ledger struct {
@@ -104,13 +121,28 @@ func (l *Ledger) ListBudgets(ctx context.Context, userID int64) ([]Budget, error
 	return budgets, nil
 }
 
-// GetReportSummary возвращает траты по категориям за период в копейках.
-func (l *Ledger) GetReportSummary(ctx context.Context, userID int64, from, to string) (map[string]int64, error) {
+func (l *Ledger) GetReportSummary(ctx context.Context, userID int64, from, to string) (Report, error) {
 	resp, err := l.api.GetReportSummary(ctx, &ledgerv1.GetReportSummaryRequest{UserId: userID, From: from, To: to})
 	if err != nil {
-		return nil, err
+		return Report{}, err
 	}
-	return resp.GetSpentByCategory(), nil
+
+	report := Report{
+		From:       resp.GetFrom(),
+		To:         resp.GetTo(),
+		Total:      resp.GetTotal(),
+		Categories: make([]CategorySummary, 0, len(resp.GetCategories())),
+	}
+	for _, c := range resp.GetCategories() {
+		report.Categories = append(report.Categories, CategorySummary{
+			Category:  c.GetCategory(),
+			Spent:     c.GetSpent(),
+			HasBudget: c.GetHasBudget(),
+			Limit:     c.GetLimit(),
+			Percent:   c.GetPercent(),
+		})
+	}
+	return report, nil
 }
 
 func transactionFromProto(tx *ledgerv1.Transaction) Transaction {

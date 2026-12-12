@@ -17,7 +17,7 @@ type Ledger interface {
 	ListTransactions(ctx context.Context, userID int64) ([]domain.Transaction, error)
 	SetBudget(ctx context.Context, b domain.Budget) (domain.Budget, error)
 	ListBudgets(ctx context.Context, userID int64) ([]domain.Budget, error)
-	GetReportSummary(ctx context.Context, userID int64, from, to string) (map[string]int64, error)
+	GetReportSummary(ctx context.Context, userID int64, from, to string) (domain.Report, error)
 }
 
 // NewServer создаёт gRPC-сервер с зарегистрированным LedgerService.
@@ -90,11 +90,27 @@ func (h *Handler) ListBudgets(ctx context.Context, req *ledgerv1.ListBudgetsRequ
 }
 
 func (h *Handler) GetReportSummary(ctx context.Context, req *ledgerv1.GetReportSummaryRequest) (*ledgerv1.GetReportSummaryResponse, error) {
-	summary, err := h.ledger.GetReportSummary(ctx, req.GetUserId(), req.GetFrom(), req.GetTo())
+	report, err := h.ledger.GetReportSummary(ctx, req.GetUserId(), req.GetFrom(), req.GetTo())
 	if err != nil {
 		return nil, toStatus(ctx, err)
 	}
-	return &ledgerv1.GetReportSummaryResponse{SpentByCategory: summary}, nil
+
+	res := &ledgerv1.GetReportSummaryResponse{
+		From:       report.From,
+		To:         report.To,
+		Total:      report.Total,
+		Categories: make([]*ledgerv1.CategorySummary, 0, len(report.Categories)),
+	}
+	for _, c := range report.Categories {
+		res.Categories = append(res.Categories, &ledgerv1.CategorySummary{
+			Category:  c.Category,
+			Spent:     c.Spent,
+			HasBudget: c.HasBudget(),
+			Limit:     c.Limit,
+			Percent:   c.Percent,
+		})
+	}
+	return res, nil
 }
 
 func transactionToProto(tx domain.Transaction) *ledgerv1.Transaction {

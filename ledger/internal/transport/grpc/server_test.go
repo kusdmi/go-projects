@@ -48,8 +48,11 @@ func (f *fakeLedger) ListBudgets(context.Context, int64) ([]domain.Budget, error
 	return f.budgets, f.err
 }
 
-func (f *fakeLedger) GetReportSummary(context.Context, int64, string, string) (map[string]int64, error) {
-	return map[string]int64{"food": 45050}, f.err
+func (f *fakeLedger) GetReportSummary(_ context.Context, _ int64, from, to string) (domain.Report, error) {
+	return domain.Report{From: from, To: to, Total: 75050, Categories: []domain.CategorySummary{
+		{Category: "food", Spent: 45050, Limit: 100000, Percent: 45.05},
+		{Category: "taxi", Spent: 30000},
+	}}, f.err
 }
 
 func TestCreateTransaction(t *testing.T) {
@@ -134,8 +137,18 @@ func TestGetReportSummary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if resp.GetSpentByCategory()["food"] != 45050 {
-		t.Errorf("unexpected summary: %v", resp.GetSpentByCategory())
+	if resp.GetFrom() != "2025-09-01" || resp.GetTo() != "2025-09-30" || resp.GetTotal() != 75050 {
+		t.Errorf("unexpected report header: %v", resp)
+	}
+	cats := resp.GetCategories()
+	if len(cats) != 2 {
+		t.Fatalf("expected 2 categories, got %v", cats)
+	}
+	if c := cats[0]; c.GetCategory() != "food" || c.GetSpent() != 45050 || !c.GetHasBudget() || c.GetLimit() != 100000 || c.GetPercent() != 45.05 {
+		t.Errorf("unexpected food summary: %v", c)
+	}
+	if c := cats[1]; c.GetCategory() != "taxi" || c.GetHasBudget() || c.GetLimit() != 0 {
+		t.Errorf("unexpected taxi summary: %v", c)
 	}
 }
 

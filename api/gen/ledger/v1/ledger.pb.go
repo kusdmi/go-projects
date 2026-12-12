@@ -618,17 +618,98 @@ func (x *GetReportSummaryRequest) GetTo() string {
 	return ""
 }
 
+// Траты по категории за период. limit и percent заполнены, только если has_budget.
+type CategorySummary struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Category  string                 `protobuf:"bytes,1,opt,name=category,proto3" json:"category,omitempty"`
+	Spent     int64                  `protobuf:"varint,2,opt,name=spent,proto3" json:"spent,omitempty"`
+	HasBudget bool                   `protobuf:"varint,3,opt,name=has_budget,json=hasBudget,proto3" json:"has_budget,omitempty"`
+	// Месячный лимит бюджета.
+	Limit int64 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
+	// Процент использования лимита, округлён до сотых.
+	Percent       float64 `protobuf:"fixed64,5,opt,name=percent,proto3" json:"percent,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CategorySummary) Reset() {
+	*x = CategorySummary{}
+	mi := &file_ledger_v1_ledger_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CategorySummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CategorySummary) ProtoMessage() {}
+
+func (x *CategorySummary) ProtoReflect() protoreflect.Message {
+	mi := &file_ledger_v1_ledger_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CategorySummary.ProtoReflect.Descriptor instead.
+func (*CategorySummary) Descriptor() ([]byte, []int) {
+	return file_ledger_v1_ledger_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *CategorySummary) GetCategory() string {
+	if x != nil {
+		return x.Category
+	}
+	return ""
+}
+
+func (x *CategorySummary) GetSpent() int64 {
+	if x != nil {
+		return x.Spent
+	}
+	return 0
+}
+
+func (x *CategorySummary) GetHasBudget() bool {
+	if x != nil {
+		return x.HasBudget
+	}
+	return false
+}
+
+func (x *CategorySummary) GetLimit() int64 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *CategorySummary) GetPercent() float64 {
+	if x != nil {
+		return x.Percent
+	}
+	return 0
+}
+
 type GetReportSummaryResponse struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Траты по категориям за период в копейках.
-	SpentByCategory map[string]int64 `protobuf:"bytes,1,rep,name=spent_by_category,json=spentByCategory,proto3" json:"spent_by_category,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	From          string                 `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`
+	To            string                 `protobuf:"bytes,3,opt,name=to,proto3" json:"to,omitempty"`
+	Categories    []*CategorySummary     `protobuf:"bytes,4,rep,name=categories,proto3" json:"categories,omitempty"`
+	Total         int64                  `protobuf:"varint,5,opt,name=total,proto3" json:"total,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetReportSummaryResponse) Reset() {
 	*x = GetReportSummaryResponse{}
-	mi := &file_ledger_v1_ledger_proto_msgTypes[11]
+	mi := &file_ledger_v1_ledger_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -640,7 +721,7 @@ func (x *GetReportSummaryResponse) String() string {
 func (*GetReportSummaryResponse) ProtoMessage() {}
 
 func (x *GetReportSummaryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ledger_v1_ledger_proto_msgTypes[11]
+	mi := &file_ledger_v1_ledger_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -653,14 +734,35 @@ func (x *GetReportSummaryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetReportSummaryResponse.ProtoReflect.Descriptor instead.
 func (*GetReportSummaryResponse) Descriptor() ([]byte, []int) {
-	return file_ledger_v1_ledger_proto_rawDescGZIP(), []int{11}
+	return file_ledger_v1_ledger_proto_rawDescGZIP(), []int{12}
 }
 
-func (x *GetReportSummaryResponse) GetSpentByCategory() map[string]int64 {
+func (x *GetReportSummaryResponse) GetFrom() string {
 	if x != nil {
-		return x.SpentByCategory
+		return x.From
+	}
+	return ""
+}
+
+func (x *GetReportSummaryResponse) GetTo() string {
+	if x != nil {
+		return x.To
+	}
+	return ""
+}
+
+func (x *GetReportSummaryResponse) GetCategories() []*CategorySummary {
+	if x != nil {
+		return x.Categories
 	}
 	return nil
+}
+
+func (x *GetReportSummaryResponse) GetTotal() int64 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
 }
 
 var File_ledger_v1_ledger_proto protoreflect.FileDescriptor
@@ -704,12 +806,21 @@ const file_ledger_v1_ledger_proto_rawDesc = "" +
 	"\x17GetReportSummaryRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\x03R\x06userId\x12\x12\n" +
 	"\x04from\x18\x02 \x01(\tR\x04from\x12\x0e\n" +
-	"\x02to\x18\x03 \x01(\tR\x02to\"\xc4\x01\n" +
-	"\x18GetReportSummaryResponse\x12d\n" +
-	"\x11spent_by_category\x18\x01 \x03(\v28.ledger.v1.GetReportSummaryResponse.SpentByCategoryEntryR\x0fspentByCategory\x1aB\n" +
-	"\x14SpentByCategoryEntry\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x012\xbf\x03\n" +
+	"\x02to\x18\x03 \x01(\tR\x02to\"\x92\x01\n" +
+	"\x0fCategorySummary\x12\x1a\n" +
+	"\bcategory\x18\x01 \x01(\tR\bcategory\x12\x14\n" +
+	"\x05spent\x18\x02 \x01(\x03R\x05spent\x12\x1d\n" +
+	"\n" +
+	"has_budget\x18\x03 \x01(\bR\thasBudget\x12\x14\n" +
+	"\x05limit\x18\x04 \x01(\x03R\x05limit\x12\x18\n" +
+	"\apercent\x18\x05 \x01(\x01R\apercent\"\xa9\x01\n" +
+	"\x18GetReportSummaryResponse\x12\x12\n" +
+	"\x04from\x18\x02 \x01(\tR\x04from\x12\x0e\n" +
+	"\x02to\x18\x03 \x01(\tR\x02to\x12:\n" +
+	"\n" +
+	"categories\x18\x04 \x03(\v2\x1a.ledger.v1.CategorySummaryR\n" +
+	"categories\x12\x14\n" +
+	"\x05total\x18\x05 \x01(\x03R\x05totalJ\x04\b\x01\x10\x02R\x11spent_by_category2\xbf\x03\n" +
 	"\rLedgerService\x12^\n" +
 	"\x11CreateTransaction\x12#.ledger.v1.CreateTransactionRequest\x1a$.ledger.v1.CreateTransactionResponse\x12[\n" +
 	"\x10ListTransactions\x12\".ledger.v1.ListTransactionsRequest\x1a#.ledger.v1.ListTransactionsResponse\x12F\n" +
@@ -742,8 +853,8 @@ var file_ledger_v1_ledger_proto_goTypes = []any{
 	(*ListBudgetsRequest)(nil),        // 8: ledger.v1.ListBudgetsRequest
 	(*ListBudgetsResponse)(nil),       // 9: ledger.v1.ListBudgetsResponse
 	(*GetReportSummaryRequest)(nil),   // 10: ledger.v1.GetReportSummaryRequest
-	(*GetReportSummaryResponse)(nil),  // 11: ledger.v1.GetReportSummaryResponse
-	nil,                               // 12: ledger.v1.GetReportSummaryResponse.SpentByCategoryEntry
+	(*CategorySummary)(nil),           // 11: ledger.v1.CategorySummary
+	(*GetReportSummaryResponse)(nil),  // 12: ledger.v1.GetReportSummaryResponse
 	(*timestamppb.Timestamp)(nil),     // 13: google.protobuf.Timestamp
 }
 var file_ledger_v1_ledger_proto_depIdxs = []int32{
@@ -752,7 +863,7 @@ var file_ledger_v1_ledger_proto_depIdxs = []int32{
 	0,  // 2: ledger.v1.ListTransactionsResponse.transactions:type_name -> ledger.v1.Transaction
 	1,  // 3: ledger.v1.SetBudgetResponse.budget:type_name -> ledger.v1.Budget
 	1,  // 4: ledger.v1.ListBudgetsResponse.budgets:type_name -> ledger.v1.Budget
-	12, // 5: ledger.v1.GetReportSummaryResponse.spent_by_category:type_name -> ledger.v1.GetReportSummaryResponse.SpentByCategoryEntry
+	11, // 5: ledger.v1.GetReportSummaryResponse.categories:type_name -> ledger.v1.CategorySummary
 	2,  // 6: ledger.v1.LedgerService.CreateTransaction:input_type -> ledger.v1.CreateTransactionRequest
 	4,  // 7: ledger.v1.LedgerService.ListTransactions:input_type -> ledger.v1.ListTransactionsRequest
 	6,  // 8: ledger.v1.LedgerService.SetBudget:input_type -> ledger.v1.SetBudgetRequest
@@ -762,7 +873,7 @@ var file_ledger_v1_ledger_proto_depIdxs = []int32{
 	5,  // 12: ledger.v1.LedgerService.ListTransactions:output_type -> ledger.v1.ListTransactionsResponse
 	7,  // 13: ledger.v1.LedgerService.SetBudget:output_type -> ledger.v1.SetBudgetResponse
 	9,  // 14: ledger.v1.LedgerService.ListBudgets:output_type -> ledger.v1.ListBudgetsResponse
-	11, // 15: ledger.v1.LedgerService.GetReportSummary:output_type -> ledger.v1.GetReportSummaryResponse
+	12, // 15: ledger.v1.LedgerService.GetReportSummary:output_type -> ledger.v1.GetReportSummaryResponse
 	11, // [11:16] is the sub-list for method output_type
 	6,  // [6:11] is the sub-list for method input_type
 	6,  // [6:6] is the sub-list for extension type_name

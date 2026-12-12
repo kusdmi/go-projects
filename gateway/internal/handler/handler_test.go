@@ -48,8 +48,14 @@ func (f *fakeLedger) ListBudgets(context.Context, int64) ([]client.Budget, error
 	return f.budgets, f.listErr
 }
 
-func (f *fakeLedger) GetReportSummary(context.Context, int64, string, string) (map[string]int64, error) {
-	return map[string]int64{"food": 45050}, f.listErr
+func (f *fakeLedger) GetReportSummary(_ context.Context, _ int64, from, to string) (client.Report, error) {
+	if f.listErr != nil {
+		return client.Report{}, f.listErr
+	}
+	return client.Report{From: from, To: to, Total: 75050, Categories: []client.CategorySummary{
+		{Category: "food", Spent: 45050, HasBudget: true, Limit: 100000, Percent: 45.05},
+		{Category: "taxi", Spent: 30000},
+	}}, nil
 }
 
 func doRequest(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
@@ -276,6 +282,8 @@ func TestReportSummaryHandler(t *testing.T) {
 		{"missing to", "?from=2025-09-01", http.StatusBadRequest},
 		{"no params", "", http.StatusBadRequest},
 		{"bad date", "?from=2025-09-01&to=30.09.2025", http.StatusBadRequest},
+		{"from after to", "?from=2025-09-30&to=2025-09-01", http.StatusBadRequest},
+		{"one day", "?from=2025-09-10&to=2025-09-10", http.StatusOK},
 	}
 
 	for _, tt := range tests {
@@ -284,14 +292,20 @@ func TestReportSummaryHandler(t *testing.T) {
 			if w.Code != tt.wantStatus {
 				t.Errorf("expected status %d, got %d", tt.wantStatus, w.Code)
 			}
+			if tt.wantStatus == http.StatusBadRequest {
+				assertError(t, w, "validation_error")
+			}
 		})
 	}
 }
 
-func TestReportSummaryAmountFormat(t *testing.T) {
+func TestReportSummaryFormat(t *testing.T) {
 	w := doRequest(t, NewRouter(&fakeLedger{}), http.MethodGet, "/api/reports/summary?from=2025-09-01&to=2025-09-30", "")
 
-	if body := strings.TrimSpace(w.Body.String()); body != `{"food":450.50}` {
+	want := `{"from":"2025-09-01","to":"2025-09-30","categories":[` +
+		`{"category":"food","spent":450.50,"limit":1000.00,"percent":45.05},` +
+		`{"category":"taxi","spent":300.00}],"total":750.50}`
+	if body := strings.TrimSpace(w.Body.String()); body != want {
 		t.Errorf("unexpected body: %s", body)
 	}
 }

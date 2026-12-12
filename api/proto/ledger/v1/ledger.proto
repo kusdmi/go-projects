@@ -74,7 +74,23 @@ message GetReportSummaryRequest {
   string to = 3;
 }
 
+// Траты по категории за период. limit и percent заполнены, только если has_budget.
+message CategorySummary {
+  string category = 1;
+  int64 spent = 2;
+  bool has_budget = 3;
+  // Месячный лимит бюджета.
+  int64 limit = 4;
+  // Процент использования лимита, округлён до сотых.
+  double percent = 5;
+}
+
 message GetReportSummaryResponse {
-  // Траты по категориям за период в копейках.
-  map<string, int64> spent_by_category = 1;
+  reserved 1;
+  reserved "spent_by_category";
+
+  string from = 2;
+  string to = 3;
+  repeated CategorySummary categories = 4;
+  int64 total = 5;
 }
