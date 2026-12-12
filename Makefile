@@ -1,6 +1,6 @@
-MODULES := ./api/... ./gateway/... ./ledger/...
+MODULES := ./api/... ./auth/... ./gateway/... ./ledger/...
 # В api только сгенерированный код без тестов, в покрытие его не включаем.
-TEST_MODULES := ./gateway/... ./ledger/...
+TEST_MODULES := ./auth/... ./gateway/... ./ledger/...
 BUF := go run github.com/bufbuild/buf/cmd/buf@v1.76.0
 
 # TEST_POSTGRES_DSN для test-integration берём из .env, если он есть.
@@ -15,7 +15,7 @@ vet:
 	go vet $(MODULES)
 
 fmt:
-	@out=$$(gofmt -l api gateway ledger); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+	@out=$$(gofmt -l api auth gateway ledger); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
 # Генерирует Go-код из api/proto в api/gen. Сгенерированный код коммитится.
 proto:
