@@ -1,21 +1,33 @@
 # go_projects
 
-Учебный репозиторий с двумя сервисами на Go:
+Учебный репозиторий с сервисами на Go:
 
-- **gateway** — HTTP-шлюз, принимает запросы от клиентов.
-- **ledger** — бизнес-логика: хранит данные в PostgreSQL, кэширует отчёты в Redis.
+- **gateway** — HTTP-шлюз, принимает запросы от клиентов, проверяет формат данных и вызывает Ledger по gRPC.
+- **ledger** — отдельный процесс, gRPC-сервер с бизнес-логикой: хранит данные в PostgreSQL, кэширует отчёты в Redis.
+- **api** — общий модуль с protobuf-описанием сервиса Ledger и сгенерированным Go-кодом, его импортируют gateway и ledger.
 
-У каждого сервиса собственный Go-модуль (`go.mod`). Связь между ними настроена через `go.work` и локальный `replace` в `gateway/go.mod`.
-Пока Ledger подключается к Gateway как библиотека (пакет `example.com/finance/ledger`), внутри он разбит на слои:
+У каждого модуля собственный `go.mod`, локально они связаны через `go.work`, а в `go.mod` сервисов есть `replace ../api`.
 
 ```
+api/
+  proto/ledger/v1/ledger.proto   описание gRPC-сервиса Ledger
+  gen/ledger/v1/                 сгенерированный код (make proto), коммитится
+gateway/
+  cmd/main.go
+  internal/handler/              HTTP-хендлеры и проверка входных данных
+  internal/middleware/           логирование запросов, recover
+  internal/httperr/              единый формат ошибок, gRPC-код -> HTTP-статус
+  internal/client/               обёртка над gRPC-клиентом Ledger
+  internal/config/
 ledger/
-  migrations/               SQL-миграции Goose, встроены в бинарник через embed
-  internal/domain/          сущности и валидация
-  internal/usecase/         бизнес-логика, интерфейсы репозиториев и кеша
+  cmd/main.go                    gRPC-сервер
+  migrations/                    SQL-миграции Goose, встроены в бинарник через embed
+  internal/domain/               сущности и валидация
+  internal/usecase/              бизнес-логика, интерфейсы репозиториев и кеша
   internal/repository/postgres/
-  internal/cache/           Redis
-  internal/config/          настройки из переменных окружения
+  internal/cache/                Redis
+  internal/transport/grpc/       gRPC-хендлеры, доменная ошибка -> gRPC-код
+  internal/config/               настройки из переменных окружения
 ```
 
 ---
@@ -39,13 +51,14 @@ curl http://localhost:8080/ping
 # {"status":"ok"}
 ```
 
-Поднимаются `postgres`, `redis` и `gateway`. Наружу публикуется порт gateway (`8080`, меняется через `GATEWAY_PORT`)
+Поднимаются `postgres`, `redis`, `ledger` и `gateway`. Наружу публикуется порт gateway (`8080`, меняется через `GATEWAY_PORT`)
 и postgres — только на `127.0.0.1:5433`, для интеграционных тестов и отладки. Данные postgres лежат в volume `pgdata`
-и переживают перезапуск. Остановить: `docker compose down` (или `make down`).
+и переживают перезапуск. Redis и ledger наружу не публикуются, gateway ходит в ledger по gRPC внутри сети compose
+(`ledger:9090`). Остановить: `docker compose down` (или `make down`).
 
 ## 2. Запуск инфраструктуры без compose
 
-Можно поднять только PostgreSQL и Redis через Docker и запускать Gateway локально (`go run ./gateway/cmd`):
+Можно поднять только PostgreSQL и Redis через Docker, а Ledger и Gateway запускать локально, каждый в своём терминале:
 
 ```bash
 docker run -d --name cashcraft-postgres \
@@ -56,7 +69,12 @@ docker run -d --name cashcraft-postgres \
 docker run -d --name cashcraft-redis \
   -p 6379:6379 redis:7-alpine
 
-POSTGRES_DSN='postgres://postgres:postgres@localhost:5433/cashapp?sslmode=disable' go run ./gateway/cmd
+# терминал 1: Ledger, gRPC на localhost:9090
+POSTGRES_DSN='postgres://postgres:postgres@localhost:5433/cashapp?sslmode=disable' \
+LEDGER_GRPC_ADDR=localhost:9090 go run ./ledger/cmd
+
+# терминал 2: Gateway, HTTP на :8080
+LEDGER_GRPC_ADDR=localhost:9090 go run ./gateway/cmd
 ```
 
 Порт `5433` совпадает с портом postgres из compose, поэтому одновременно их не запускайте.
@@ -86,16 +104,39 @@ curl http://localhost:8080/api/transactions
 curl 'http://localhost:8080/api/reports/summary?from=2025-09-01&to=2025-09-30'
 ```
 
+### Формат ошибок
+
+Любой ответ с кодом не 2xx имеет одинаковый вид:
+
+```json
+{"error": {"code": "validation_error", "message": "amount must be positive"}}
+```
+
+Gateway сам проверяет формат запроса (JSON, сумма, дата) и отвечает 400. Остальные ошибки приходят от Ledger
+gRPC-кодом и переводятся в HTTP-статус:
+
+| gRPC-код | HTTP | `code` | Когда |
+|---|---|---|---|
+| `InvalidArgument` | 400 | `validation_error` | данные не прошли проверку в Ledger |
+| `Unauthenticated` | 401 | `unauthorized` | пока не используется, появится вместе с JWT |
+| `NotFound` | 404 | `not_found` | пока не используется |
+| `AlreadyExists` | 409 | `already_exists` | пока не используется |
+| `FailedPrecondition` | 409 | `conflict` | транзакция превышает бюджет категории |
+| остальные | 500 | `internal_error` | текст ошибки пишется только в лог |
+
+Неизвестный путь — 404 `not_found`.
+
 ## 4. Переменные окружения
 
 | Переменная | По умолчанию | Назначение |
 |---|---|---|
-| `POSTGRES_DSN` | — (обязательна) | подключение к PostgreSQL |
+| `POSTGRES_DSN` | — (обязательна) | подключение Ledger к PostgreSQL |
 | `REDIS_ADDR` | `localhost:6379` | адрес Redis |
 | `REDIS_DB` | `0` | номер базы Redis |
 | `REDIS_PASSWORD` | пусто | пароль Redis |
 | `REPORT_CACHE_TTL` | `30s` | TTL кеша отчёта |
 | `HTTP_ADDR` | `:8080` | адрес HTTP-сервера Gateway |
+| `LEDGER_GRPC_ADDR` | `:9090` в Ledger, `localhost:9090` в Gateway | адрес, который слушает Ledger и к которому подключается Gateway |
 | `LOG_LEVEL` | `info` | уровень логов (`debug`, `info`, `warn`, `error`) |
 | `TEST_POSTGRES_DSN` | — | база для интеграционных тестов |
 
@@ -117,3 +158,15 @@ make test-integration   # то же + тесты репозиториев на p
 `make test-integration` читает `TEST_POSTGRES_DSN` из `.env`.
 
 Покрытие по функциям: `go tool cover -func=cover.out`, в браузере: `go tool cover -html=cover.out`.
+Сгенерированный код из `api/gen` в покрытие не входит.
+
+## 6. gRPC и protobuf
+
+Описание сервиса лежит в `api/proto/ledger/v1/ledger.proto`. После изменения proto-файла код генерируется заново:
+
+```bash
+make proto
+```
+
+`buf` и плагины `protoc-gen-go`, `protoc-gen-go-grpc` запускаются через `go run` с зафиксированными версиями,
+ставить их в систему не нужно. Сгенерированный код в `api/gen` коммитится вместе с proto-файлом.
