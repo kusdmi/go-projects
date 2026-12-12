@@ -1,4 +1,6 @@
 MODULES := ./api/... ./gateway/... ./ledger/...
+# В api только сгенерированный код без тестов, в покрытие его не включаем.
+TEST_MODULES := ./gateway/... ./ledger/...
 BUF := go run github.com/bufbuild/buf/cmd/buf@v1.76.0
 
 # TEST_POSTGRES_DSN для test-integration берём из .env, если он есть.
@@ -20,13 +22,13 @@ proto:
 	cd api && $(BUF) lint && $(BUF) generate
 
 test:
-	go test -race -count=1 -coverprofile=cover.out $(MODULES)
+	go test -race -count=1 -coverprofile=cover.out $(TEST_MODULES)
 	go tool cover -func=cover.out | tail -n 1
 
 test-integration:
 	@test -n "$(TEST_POSTGRES_DSN)" || { echo "TEST_POSTGRES_DSN is not set, see .env.example"; exit 1; }
-	@echo "go test -race -count=1 -coverprofile=cover.out $(MODULES) (TEST_POSTGRES_DSN is set)"
-	@TEST_POSTGRES_DSN='$(TEST_POSTGRES_DSN)' go test -race -count=1 -coverprofile=cover.out $(MODULES)
+	@echo "go test -race -count=1 -coverprofile=cover.out $(TEST_MODULES) (TEST_POSTGRES_DSN is set)"
+	@TEST_POSTGRES_DSN='$(TEST_POSTGRES_DSN)' go test -race -count=1 -coverprofile=cover.out $(TEST_MODULES)
 	go tool cover -func=cover.out | tail -n 1
 
 up:
