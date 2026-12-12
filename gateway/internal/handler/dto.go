@@ -2,12 +2,15 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
+	"strings"
+	"time"
 
-	"example.com/finance/ledger"
+	"example.com/finance/gateway/internal/client"
 )
 
 // Суммы в API — числа с не более чем двумя знаками после точки (1250.50).
-// json.Number не даёт потерять точность на float64, внутри суммы хранятся в копейках.
+// json.Number не даёт потерять точность на float64, в Ledger суммы уходят в копейках.
 
 type CreateTransactionRequest struct {
 	Amount      json.Number `json:"amount"`
@@ -22,6 +25,7 @@ type TransactionResponse struct {
 	Category    string      `json:"category"`
 	Description string      `json:"description"`
 	Date        string      `json:"date"`
+	CreatedAt   time.Time   `json:"created_at"`
 }
 
 type CreateBudgetRequest struct {
@@ -34,12 +38,23 @@ type BudgetResponse struct {
 	Limit    json.Number `json:"limit"`
 }
 
-func (r CreateTransactionRequest) ToDomain() (ledger.Transaction, error) {
-	amount, err := ledger.ParseAmount(r.Amount.String())
+// toClient проверяет формат полей. Бизнес-правила (нормализация категории, лимиты)
+// проверяет Ledger.
+func (r CreateTransactionRequest) toClient() (client.Transaction, error) {
+	amount, err := parseAmount(r.Amount.String())
 	if err != nil {
-		return ledger.Transaction{}, err
+		return client.Transaction{}, err
 	}
-	return ledger.Transaction{
+	if amount <= 0 {
+		return client.Transaction{}, errors.New("amount must be positive")
+	}
+	if strings.TrimSpace(r.Category) == "" {
+		return client.Transaction{}, errors.New("category is required")
+	}
+	if !isDate(r.Date) {
+		return client.Transaction{}, errors.New("date must be in YYYY-MM-DD format")
+	}
+	return client.Transaction{
 		Amount:      amount,
 		Category:    r.Category,
 		Description: r.Description,
@@ -47,28 +62,36 @@ func (r CreateTransactionRequest) ToDomain() (ledger.Transaction, error) {
 	}, nil
 }
 
-func FromDomainTransaction(tx ledger.Transaction) TransactionResponse {
+func newTransactionResponse(tx client.Transaction) TransactionResponse {
 	return TransactionResponse{
 		ID:          tx.ID,
 		Amount:      amountJSON(tx.Amount),
 		Category:    tx.Category,
 		Description: tx.Description,
 		Date:        tx.Date,
+		CreatedAt:   tx.CreatedAt,
 	}
 }
 
-func (r CreateBudgetRequest) ToDomain() (ledger.Budget, error) {
-	limit, err := ledger.ParseAmount(r.Limit.String())
+func (r CreateBudgetRequest) toClient() (client.Budget, error) {
+	limit, err := parseAmount(r.Limit.String())
 	if err != nil {
-		return ledger.Budget{}, err
+		return client.Budget{}, err
 	}
-	return ledger.Budget{Category: r.Category, Limit: limit}, nil
+	if limit <= 0 {
+		return client.Budget{}, errors.New("limit must be positive")
+	}
+	if strings.TrimSpace(r.Category) == "" {
+		return client.Budget{}, errors.New("category is required")
+	}
+	return client.Budget{Category: r.Category, Limit: limit}, nil
 }
 
-func FromDomainBudget(b ledger.Budget) BudgetResponse {
+func newBudgetResponse(b client.Budget) BudgetResponse {
 	return BudgetResponse{Category: b.Category, Limit: amountJSON(b.Limit)}
 }
 
-func amountJSON(amount int64) json.Number {
-	return json.Number(ledger.FormatAmount(amount))
+func isDate(s string) bool {
+	_, err := time.Parse(time.DateOnly, s)
+	return err == nil
 }

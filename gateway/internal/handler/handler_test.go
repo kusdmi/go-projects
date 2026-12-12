@@ -5,46 +5,51 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"example.com/finance/ledger"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"example.com/finance/gateway/internal/client"
 )
 
 type fakeLedger struct {
-	budgets []ledger.Budget
-	txs     []ledger.Transaction
+	budgets []client.Budget
+	txs     []client.Transaction
+	userIDs []int64
 	addErr  error
 	listErr error
 }
 
-func (f *fakeLedger) AddTransaction(_ context.Context, tx *ledger.Transaction) error {
+func (f *fakeLedger) CreateTransaction(_ context.Context, userID int64, tx client.Transaction) (client.Transaction, error) {
 	if f.addErr != nil {
-		return f.addErr
+		return client.Transaction{}, f.addErr
 	}
+	f.userIDs = append(f.userIDs, userID)
 	tx.ID = int64(len(f.txs) + 1)
-	f.txs = append(f.txs, *tx)
-	return nil
+	f.txs = append(f.txs, tx)
+	return tx, nil
 }
 
-func (f *fakeLedger) ListTransactions(context.Context, int64) ([]ledger.Transaction, error) {
+func (f *fakeLedger) ListTransactions(context.Context, int64) ([]client.Transaction, error) {
 	return f.txs, f.listErr
 }
 
-func (f *fakeLedger) SetBudget(_ context.Context, b ledger.Budget) (ledger.Budget, error) {
+func (f *fakeLedger) SetBudget(_ context.Context, userID int64, b client.Budget) (client.Budget, error) {
+	f.userIDs = append(f.userIDs, userID)
 	f.budgets = append(f.budgets, b)
 	return b, nil
 }
 
-func (f *fakeLedger) ListBudgets(context.Context, int64) ([]ledger.Budget, error) {
+func (f *fakeLedger) ListBudgets(context.Context, int64) ([]client.Budget, error) {
 	return f.budgets, f.listErr
 }
 
 func (f *fakeLedger) GetReportSummary(context.Context, int64, string, string) (map[string]int64, error) {
-	return map[string]int64{"food": 45050}, nil
+	return map[string]int64{"food": 45050}, f.listErr
 }
 
 func doRequest(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
@@ -95,13 +100,13 @@ func TestBudgetHandlers(t *testing.T) {
 		if ct := w.Header().Get("Content-Type"); !strings.Contains(ct, "application/json") {
 			t.Errorf("expected application/json, got %s", ct)
 		}
-		if len(fake.budgets) != 1 || fake.budgets[0].Limit != 500000 || fake.budgets[0].UserID != defaultUserID {
+		if len(fake.budgets) != 1 || fake.budgets[0].Limit != 500000 || fake.userIDs[0] != defaultUserID {
 			t.Errorf("expected budget of default user with limit 500000 kopecks, got %+v", fake.budgets)
 		}
 	})
 
 	t.Run("get budgets", func(t *testing.T) {
-		fake := &fakeLedger{budgets: []ledger.Budget{{Category: "food", Limit: 500000}}}
+		fake := &fakeLedger{budgets: []client.Budget{{Category: "food", Limit: 500000}}}
 		w := doRequest(t, NewRouter(fake), http.MethodGet, "/api/budgets", "")
 
 		if w.Code != http.StatusOK {
@@ -146,7 +151,7 @@ func TestTransactionHandlers(t *testing.T) {
 		},
 		{
 			name:       "budget exceeded",
-			fake:       &fakeLedger{addErr: fmt.Errorf("%w for category %q", ledger.ErrBudgetExceeded, "food")},
+			fake:       &fakeLedger{addErr: status.Error(codes.FailedPrecondition, "budget exceeded for category \"food\"")},
 			body:       `{"amount":5000,"category":"food","description":"shopping","date":"2025-09-11"}`,
 			wantStatus: http.StatusConflict,
 			wantCode:   "conflict",
@@ -187,8 +192,29 @@ func TestTransactionHandlers(t *testing.T) {
 			wantCode:   "validation_error",
 		},
 		{
+			name:       "ledger validation error",
+			fake:       &fakeLedger{addErr: status.Error(codes.InvalidArgument, "transaction amount is too large")},
+			body:       `{"amount":450,"category":"food","date":"2025-09-10"}`,
+			wantStatus: http.StatusBadRequest,
+			wantCode:   "validation_error",
+		},
+		{
+			name:       "blank category",
+			fake:       &fakeLedger{},
+			body:       `{"amount":450,"category":"  ","date":"2025-09-10"}`,
+			wantStatus: http.StatusBadRequest,
+			wantCode:   "validation_error",
+		},
+		{
+			name:       "ledger unavailable",
+			fake:       &fakeLedger{addErr: status.Error(codes.Unavailable, "connection refused")},
+			body:       `{"amount":450,"category":"food","date":"2025-09-10"}`,
+			wantStatus: http.StatusInternalServerError,
+			wantCode:   "internal_error",
+		},
+		{
 			name:       "ledger failure",
-			fake:       &fakeLedger{addErr: errors.New("db is down")},
+			fake:       &fakeLedger{addErr: status.Error(codes.Internal, "internal error")},
 			body:       `{"amount":450,"category":"food","date":"2025-09-10"}`,
 			wantStatus: http.StatusInternalServerError,
 			wantCode:   "internal_error",
@@ -224,7 +250,7 @@ func TestTransactionHandlers(t *testing.T) {
 	})
 
 	t.Run("get transactions", func(t *testing.T) {
-		fake := &fakeLedger{txs: []ledger.Transaction{{ID: 1, Amount: 45000, Category: "food", Date: "2025-09-10"}}}
+		fake := &fakeLedger{txs: []client.Transaction{{ID: 1, Amount: 45000, Category: "food", Date: "2025-09-10"}}}
 		w := doRequest(t, NewRouter(fake), http.MethodGet, "/api/transactions", "")
 
 		if w.Code != http.StatusOK {
@@ -249,6 +275,7 @@ func TestReportSummaryHandler(t *testing.T) {
 		{"both dates", "?from=2025-09-01&to=2025-09-30", http.StatusOK},
 		{"missing to", "?from=2025-09-01", http.StatusBadRequest},
 		{"no params", "", http.StatusBadRequest},
+		{"bad date", "?from=2025-09-01&to=30.09.2025", http.StatusBadRequest},
 	}
 
 	for _, tt := range tests {
@@ -279,10 +306,33 @@ func TestUnknownRoute(t *testing.T) {
 }
 
 func TestInternalErrorIsHidden(t *testing.T) {
-	w := doRequest(t, NewRouter(&fakeLedger{addErr: errors.New("pq: connection refused")}), http.MethodPost,
+	w := doRequest(t, NewRouter(&fakeLedger{addErr: status.Error(codes.Unavailable, "dial tcp ledger:9090: connection refused")}), http.MethodPost,
 		"/api/transactions", `{"amount":450,"category":"food","date":"2025-09-10"}`)
 
 	if strings.Contains(w.Body.String(), "connection refused") {
 		t.Errorf("internal error details leaked: %s", w.Body.String())
 	}
+}
+
+func TestListErrors(t *testing.T) {
+	fake := &fakeLedger{listErr: errors.New("unexpected")}
+	for _, path := range []string{"/api/transactions", "/api/budgets", "/api/reports/summary?from=2025-09-01&to=2025-09-30"} {
+		t.Run(path, func(t *testing.T) {
+			w := doRequest(t, NewRouter(fake), http.MethodGet, path, "")
+			if w.Code != http.StatusInternalServerError {
+				t.Errorf("expected status 500, got %d", w.Code)
+			}
+			assertError(t, w, "internal_error")
+		})
+	}
+}
+
+func TestBodyTooLarge(t *testing.T) {
+	body := `{"category":"food","limit":100,"x":"` + strings.Repeat("a", maxBodySize) + `"}`
+	w := doRequest(t, NewRouter(&fakeLedger{}), http.MethodPost, "/api/budgets", body)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected status 400, got %d", w.Code)
+	}
+	assertError(t, w, "validation_error")
 }

@@ -10,9 +10,9 @@ import (
 	"syscall"
 	"time"
 
+	"example.com/finance/gateway/internal/client"
 	"example.com/finance/gateway/internal/config"
 	"example.com/finance/gateway/internal/handler"
-	"example.com/finance/ledger"
 )
 
 func main() {
@@ -32,15 +32,15 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	l, err := ledger.New(ctx)
+	ledger, err := client.NewLedger(cfg.LedgerGRPCAddr)
 	if err != nil {
 		return err
 	}
-	defer l.Close()
+	defer ledger.Close()
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           handler.NewRouter(l),
+		Handler:           handler.NewRouter(ledger),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -48,7 +48,7 @@ func run() error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		slog.Info("gateway started", "addr", cfg.HTTPAddr)
+		slog.Info("gateway started", "addr", cfg.HTTPAddr, "ledger", cfg.LedgerGRPCAddr)
 		errCh <- srv.ListenAndServe()
 	}()
 
