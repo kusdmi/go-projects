@@ -158,6 +158,10 @@ curl -H "Authorization: Bearer $TOKEN" 'http://localhost:8080/api/reports/summar
 curl -H "Authorization: Bearer $TOKEN" -o transactions.csv \
   'http://localhost:8080/api/transactions/export.csv?from=2025-09-01&to=2025-09-30'
 
+# импорт трат из CSV (multipart, поле file), формат файла — в разделе «Импорт CSV»
+curl -H "Authorization: Bearer $TOKEN" -F file=@transactions.csv http://localhost:8080/api/transactions/import
+# {"total":6,"imported":3,"failed":3,"errors":[{"line":3,"error":"invalid amount \"abc\": ..."}, ...]}
+
 # без токена — 401
 curl -i http://localhost:8080/api/budgets
 # HTTP/1.1 401 Unauthorized
@@ -227,6 +231,57 @@ date,amount,category,description
 ```
 
 Файл формирует Ledger и передаёт его Gateway одним gRPC-ответом.
+
+### Импорт CSV
+
+`POST /api/transactions/import` принимает файл в multipart-поле `file` в том же формате, что отдаёт экспорт:
+колонки `date,amount,category,description`, заголовок обязателен. Регистр и пробелы в заголовке не важны,
+BOM в начале файла (его добавляют Excel и Google Таблицы) пропускается. `description` можно оставить пустым,
+значение с запятой берётся в кавычки.
+
+Пример файла `transactions.csv` (при бюджете `food` 1000.00 на месяц):
+
+```
+date,amount,category,description
+2025-09-01,600,food,shop
+2025-09-02,abc,food,
+2025-09-03,500,Food,shop
+2025-09-04,300,taxi,"taxi, home"
+10.09.2025,100,food,
+2025-10-01,500,food,next month
+```
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" -F file=@transactions.csv http://localhost:8080/api/transactions/import
+```
+
+Ответ 200 с отчётом:
+
+```json
+{
+  "total": 6,
+  "imported": 3,
+  "failed": 3,
+  "errors": [
+    {"line": 3, "error": "invalid amount \"abc\": expected a number with at most 2 decimal places"},
+    {"line": 4, "error": "budget exceeded for category \"food\": limit=1000.00, would be=1100.00"},
+    {"line": 6, "error": "transaction date must be in YYYY-MM-DD format"}
+  ]
+}
+```
+
+- `total` — строк с данными (без заголовка), `line` — номер строки в файле, заголовок — строка 1.
+- Каждая строка проверяется так же, как `POST /api/transactions`, и сохраняется отдельно с проверкой бюджета.
+  Уже сохранённые строки файла учитываются в тратах месяца: в примере строка 2 (600) проходит, а строка 4 (ещё 500)
+  превышает лимит 1000 и попадает в `errors`. Строка за октябрь проходит, потому что это другой месяц.
+- Невалидные строки и строки сверх бюджета не прерывают импорт, остальные сохраняются.
+- Ответ 400 `validation_error`, если файл не подходит целиком: нет поля `file`, файл пустой, неверный заголовок,
+  сломанный CSV (незакрытая кавычка), больше 1000 строк или файл больше 1 МиБ. Тогда ничего не сохраняется.
+- Если сохранение упало не из-за данных (например, недоступна БД), ответ 500, а строки до упавшей уже сохранены.
+- После импорта, если сохранена хотя бы одна строка, кеш отчётов пользователя в Redis сбрасывается один раз.
+
+Gateway проверяет только размер и наличие файла и передаёт его в Ledger как есть, разбор и проверка строк — в Ledger
+(`ledger/internal/domain/csv.go`, `ledger/internal/usecase/import.go`).
 
 ### Формат ошибок
 
@@ -338,7 +393,8 @@ make proto
 
 - `POST /api/budgets` (создание или изменение бюджета) — `DEL budgets:all:{user_id}`. Это требование задания:
   после изменения бюджета следующий `GET /api/budgets` снова идёт в БД.
-- Кроме того, при изменении бюджета и при успешном создании транзакции удаляются все отчёты этого пользователя.
+- Кроме того, при изменении бюджета, при успешном создании транзакции и после импорта CSV (если сохранена хотя бы
+  одна строка) удаляются все отчёты этого пользователя.
   Их ищем через `SCAN` по шаблону `report:summary:{user_id}:*` (а не `KEYS`, чтобы не блокировать Redis) и удаляем `DEL`.
   Удаляются отчёты за все периоды, потому что новая трата или новый лимит могут попасть в любой из них. В задании этого
   нет, но без этого отчёт до 30 секунд показывал бы старые суммы.
@@ -359,7 +415,7 @@ make proto
   и общие функции чтения и записи с логами hit/miss/set.
 - `ledger/internal/usecase/report.go` — кеш отчёта и инвалидация отчётов пользователя.
 - `ledger/internal/usecase/budget.go` — кеш списка бюджетов и его удаление после `SetBudget`.
-- `ledger/internal/usecase/transaction.go` — инвалидация отчётов после новой транзакции.
+- `ledger/internal/usecase/transaction.go` и `import.go` — инвалидация отчётов после новой транзакции и импорта.
 - `ledger/cmd/main.go` — подключение при старте и запуск без Redis, `ledger/internal/config/config.go` — переменные окружения.
 - Тесты: `report_test.go`, `budget_test.go`, `transaction_test.go` в `ledger/internal/usecase` с ручным фейком кеша
   (`fakes_test.go`): hit не ходит в БД, miss идёт в БД и пишет в кеш с нужным TTL, кеш раздельный для пользователей,
