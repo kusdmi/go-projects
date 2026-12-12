@@ -257,8 +257,10 @@ function api_(conn, method, path, body) {
   return res;
 }
 
+// X-Pinggy-No-Screen отключает страницу-предупреждение Pinggy: без него туннель отвечает
+// на запросы Apps Script HTML-страницей вместо ответа Gateway. Другим туннелям заголовок не мешает.
 function request_(method, url, body, token) {
-  const options = { method, muteHttpExceptions: true, headers: {} };
+  const options = { method, muteHttpExceptions: true, headers: { 'X-Pinggy-No-Screen': 'true' } };
   if (token) {
     options.headers.Authorization = 'Bearer ' + token;
   }
