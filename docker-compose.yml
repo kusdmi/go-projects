@@ -26,6 +26,21 @@ services:
       timeout: 3s
       retries: 10
 
+  auth:
+    build:
+      context: .
+      dockerfile: auth/Dockerfile
+    environment:
+      AUTH_GRPC_ADDR: ":9091"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      POSTGRES_DSN: ${POSTGRES_DSN:?set POSTGRES_DSN in .env}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      JWT_TTL: ${JWT_TTL:-24h}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
   ledger:
     build:
       context: .
