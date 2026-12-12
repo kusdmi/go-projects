@@ -1,6 +1,9 @@
-# go_projects
+# Finance Tracker
 
-Учебный репозиторий с сервисами на Go:
+Автор: Kusdmi
+
+Учебный проект для учёта личных трат: транзакции, бюджеты по категориям, отчёты, импорт и экспорт CSV.
+Сервисы на Go:
 
 - **gateway** — HTTP-шлюз, принимает запросы от клиентов, проверяет JWT и формат данных и вызывает Ledger и Auth по gRPC.
 - **ledger** — отдельный процесс, gRPC-сервер с бизнес-логикой: хранит данные в PostgreSQL, кеширует отчёты и список бюджетов
@@ -118,7 +121,8 @@ curl -X POST http://localhost:8080/api/auth/login \
   -d '{"email":"user@example.com","password":"secret123"}'
 # {"token":"eyJhbGciOiJIUzI1NiIs..."}
 
-# сохранить токен в переменную (нужен jq)
+# сохранить токен в переменную; нужен jq, без него скопируйте token из ответа на вход
+# вручную: TOKEN=eyJhbGciOiJIUzI1NiIs...
 TOKEN=$(curl -s -X POST http://localhost:8080/api/auth/login \
   -d '{"email":"user@example.com","password":"secret123"}' | jq -r .token)
 ```
@@ -412,6 +416,7 @@ curl -X POST http://localhost:8080/api/auth/register \
   -d '{"email":"redis-demo@example.com","password":"secret123"}'
 # {"id":1,"email":"redis-demo@example.com","created_at":"..."}
 
+# нужен jq, без него скопируйте token из ответа на вход вручную: TOKEN=eyJhbGciOiJIUzI1NiIs...
 TOKEN=$(curl -s -X POST http://localhost:8080/api/auth/login \
   -d '{"email":"redis-demo@example.com","password":"secret123"}' | jq -r .token)
 ```
