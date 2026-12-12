@@ -6,6 +6,7 @@ func NewRouter(l Ledger) http.Handler {
 	h := NewHandler(l)
 	mux := http.NewServeMux()
 
+	mux.HandleFunc("GET /ping", Ping)
 	mux.HandleFunc("POST /api/transactions", h.CreateTransaction)
 	mux.HandleFunc("GET /api/transactions", h.ListTransactions)
 	mux.HandleFunc("POST /api/budgets", h.CreateBudget)

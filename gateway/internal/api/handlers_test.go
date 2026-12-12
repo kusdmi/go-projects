@@ -56,6 +56,17 @@ func doRequest(t *testing.T, h http.Handler, method, path, body string) *httptes
 	return w
 }
 
+func TestPing(t *testing.T) {
+	w := doRequest(t, NewRouter(&fakeLedger{}), http.MethodGet, "/ping", "")
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", w.Code)
+	}
+	if body := strings.TrimSpace(w.Body.String()); body != `{"status":"ok"}` {
+		t.Errorf("unexpected body: %s", body)
+	}
+}
+
 func TestBudgetHandlers(t *testing.T) {
 	t.Run("create budget", func(t *testing.T) {
 		fake := &fakeLedger{}
