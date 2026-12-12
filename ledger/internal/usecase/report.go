@@ -29,7 +29,7 @@ func (s *Service) GetReportSummary(ctx context.Context, from, to string) (map[st
 	if err := s.reportCache.Set(ctx, key, data, s.reportTTL); err != nil {
 		slog.Warn("cache set failed", "key", key, "err", err)
 	} else {
-		slog.Info("cache set", "key", key, "ttl", s.reportTTL)
+		slog.Info("cache set", "key", key, "ttl", s.reportTTL.String())
 	}
 
 	return summary, nil
