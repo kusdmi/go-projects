@@ -3,12 +3,15 @@ package config
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strconv"
 	"time"
 )
 
 type Config struct {
+	GRPCAddr       string
+	LogLevel       slog.Level
 	PostgresDSN    string
 	RedisAddr      string
 	RedisDB        int
@@ -18,12 +21,17 @@ type Config struct {
 
 func Load() (Config, error) {
 	cfg := Config{
+		GRPCAddr:      getEnv("LEDGER_GRPC_ADDR", ":9090"),
 		PostgresDSN:   os.Getenv("POSTGRES_DSN"),
 		RedisAddr:     getEnv("REDIS_ADDR", "localhost:6379"),
 		RedisPassword: os.Getenv("REDIS_PASSWORD"),
 	}
 	if cfg.PostgresDSN == "" {
 		return Config{}, errors.New("POSTGRES_DSN is required")
+	}
+
+	if err := cfg.LogLevel.UnmarshalText([]byte(getEnv("LOG_LEVEL", "info"))); err != nil {
+		return Config{}, fmt.Errorf("parse LOG_LEVEL: %w", err)
 	}
 
 	db, err := strconv.Atoi(getEnv("REDIS_DB", "0"))
