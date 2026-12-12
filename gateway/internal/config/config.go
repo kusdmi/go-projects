@@ -7,12 +7,16 @@ import (
 	"time"
 )
 
+// minSecretLength — для HS256 секрет короче 32 байт легко подобрать.
+const minSecretLength = 32
+
 type Config struct {
 	HTTPAddr       string
 	LedgerGRPCAddr string
 	LedgerTimeout  time.Duration
 	AuthGRPCAddr   string
 	AuthTimeout    time.Duration
+	JWTSecret      []byte
 	LogLevel       slog.Level
 }
 
@@ -21,6 +25,10 @@ func Load() (Config, error) {
 		HTTPAddr:       getEnv("HTTP_ADDR", ":8080"),
 		LedgerGRPCAddr: getEnv("LEDGER_GRPC_ADDR", "localhost:9090"),
 		AuthGRPCAddr:   getEnv("AUTH_GRPC_ADDR", "localhost:9091"),
+		JWTSecret:      []byte(os.Getenv("JWT_SECRET")),
+	}
+	if len(cfg.JWTSecret) < minSecretLength {
+		return Config{}, fmt.Errorf("JWT_SECRET must be at least %d bytes", minSecretLength)
 	}
 
 	var err error

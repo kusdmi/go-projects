@@ -10,6 +10,7 @@ import (
 
 	"example.com/finance/gateway/internal/client"
 	"example.com/finance/gateway/internal/httperr"
+	"example.com/finance/gateway/internal/middleware"
 )
 
 // Ledger — операции сервиса Ledger, которые нужны HTTP-хендлерам.
@@ -28,12 +29,11 @@ type Auth interface {
 	Login(ctx context.Context, email, password string) (string, error)
 }
 
-// Пока в Gateway нет авторизации, все запросы выполняются от одного пользователя.
-// Когда появится JWT, user_id будет браться из токена.
-const defaultUserID int64 = 1
-
-func userID(*http.Request) int64 {
-	return defaultUserID
+// userID берёт id пользователя, который положил в контекст middleware.JWT. Если маршрут
+// по ошибке не защищён, вернётся 0, и Ledger отклонит запрос как невалидный.
+func userID(r *http.Request) int64 {
+	id, _ := middleware.UserID(r.Context())
+	return id
 }
 
 const maxBodySize = 1 << 20

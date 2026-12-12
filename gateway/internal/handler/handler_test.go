@@ -7,9 +7,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -68,14 +71,34 @@ func (f *fakeLedger) ExportTransactions(_ context.Context, userID int64, from, t
 	return []byte("date,amount,category,description\n2025-09-10,450.50,food,lunch\n"), nil
 }
 
+var testSecret = []byte("test-secret-test-secret-test-secret")
+
+const testUserID int64 = 7
+
 func newRouter(l *fakeLedger) http.Handler {
-	return NewRouter(l, &fakeAuth{})
+	return NewRouter(l, &fakeAuth{}, testSecret)
 }
 
+// testToken — токен в том виде, в котором его выдаёт Auth.
+func testToken(t *testing.T, userID int64) string {
+	t.Helper()
+	claims := jwt.RegisteredClaims{
+		Subject:   strconv.FormatInt(userID, 10),
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+	}
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(testSecret)
+	if err != nil {
+		t.Fatalf("sign token: %v", err)
+	}
+	return signed
+}
+
+// doRequest отправляет запрос с токеном пользователя testUserID.
 func doRequest(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+testToken(t, testUserID))
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	return w
@@ -120,8 +143,8 @@ func TestBudgetHandlers(t *testing.T) {
 		if ct := w.Header().Get("Content-Type"); !strings.Contains(ct, "application/json") {
 			t.Errorf("expected application/json, got %s", ct)
 		}
-		if len(fake.budgets) != 1 || fake.budgets[0].Limit != 500000 || fake.userIDs[0] != defaultUserID {
-			t.Errorf("expected budget of default user with limit 500000 kopecks, got %+v", fake.budgets)
+		if len(fake.budgets) != 1 || fake.budgets[0].Limit != 500000 || fake.userIDs[0] != testUserID {
+			t.Errorf("expected budget of token user with limit 500000 kopecks, got %+v", fake.budgets)
 		}
 	})
 
@@ -406,7 +429,7 @@ func TestExportTransactions(t *testing.T) {
 	if body := w.Body.String(); body != "date,amount,category,description\n2025-09-10,450.50,food,lunch\n" {
 		t.Errorf("unexpected body %q", body)
 	}
-	if len(fake.userIDs) != 1 || fake.userIDs[0] != defaultUserID {
+	if len(fake.userIDs) != 1 || fake.userIDs[0] != testUserID {
 		t.Errorf("expected export for default user, got %v", fake.userIDs)
 	}
 }
@@ -469,5 +492,79 @@ func TestListTransactionsFilters(t *testing.T) {
 				t.Errorf("expected filter %+v, got %+v", tt.wantFilter, fake.filter)
 			}
 		})
+	}
+}
+
+func TestProtectedRoutes(t *testing.T) {
+	routes := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/api/transactions", `{"amount":450,"category":"food","date":"2025-09-10"}`},
+		{http.MethodGet, "/api/transactions", ""},
+		{http.MethodGet, "/api/transactions/export.csv?from=2025-09-01&to=2025-09-30", ""},
+		{http.MethodPost, "/api/budgets", `{"category":"food","limit":5000}`},
+		{http.MethodGet, "/api/budgets", ""},
+		{http.MethodGet, "/api/reports/summary?from=2025-09-01&to=2025-09-30", ""},
+	}
+
+	for _, rt := range routes {
+		t.Run(rt.method+" "+rt.path, func(t *testing.T) {
+			fake := &fakeLedger{}
+			req := httptest.NewRequest(rt.method, rt.path, strings.NewReader(rt.body))
+			w := httptest.NewRecorder()
+			newRouter(fake).ServeHTTP(w, req)
+
+			if w.Code != http.StatusUnauthorized {
+				t.Errorf("expected status 401 without token, got %d", w.Code)
+			}
+			assertError(t, w, "unauthorized")
+			if len(fake.userIDs) != 0 || len(fake.budgets) != 0 || len(fake.txs) != 0 {
+				t.Error("ledger must not be called without token")
+			}
+		})
+	}
+}
+
+func TestPublicRoutesWithoutToken(t *testing.T) {
+	tests := []struct {
+		method     string
+		path       string
+		body       string
+		wantStatus int
+	}{
+		{http.MethodGet, "/ping", "", http.StatusOK},
+		{http.MethodPost, "/api/auth/register", `{"email":"user@mail.ru","password":"secret123"}`, http.StatusCreated},
+		{http.MethodPost, "/api/auth/login", `{"email":"user@mail.ru","password":"secret123"}`, http.StatusOK},
+		{http.MethodGet, "/api/unknown", "", http.StatusNotFound},
+		{http.MethodDelete, "/api/budgets", "", http.StatusMethodNotAllowed},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
+			req := httptest.NewRequest(tt.method, tt.path, strings.NewReader(tt.body))
+			w := httptest.NewRecorder()
+			newRouter(&fakeLedger{}).ServeHTTP(w, req)
+
+			if w.Code != tt.wantStatus {
+				t.Errorf("expected status %d, got %d", tt.wantStatus, w.Code)
+			}
+		})
+	}
+}
+
+func TestUserIDComesFromToken(t *testing.T) {
+	fake := &fakeLedger{}
+	req := httptest.NewRequest(http.MethodPost, "/api/budgets", strings.NewReader(`{"category":"food","limit":5000}`))
+	req.Header.Set("Authorization", "Bearer "+testToken(t, 42))
+	w := httptest.NewRecorder()
+	newRouter(fake).ServeHTTP(w, req)
+
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected status 201, got %d", w.Code)
+	}
+	if len(fake.userIDs) != 1 || fake.userIDs[0] != 42 {
+		t.Errorf("expected request on behalf of user 42, got %v", fake.userIDs)
 	}
 }

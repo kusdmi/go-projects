@@ -7,19 +7,28 @@ import (
 	"example.com/finance/gateway/internal/middleware"
 )
 
-func NewRouter(l Ledger, a Auth) http.Handler {
+// NewRouter собирает маршруты Gateway. Всё под /api, кроме регистрации и входа,
+// требует JWT, подписанный jwtSecret.
+func NewRouter(l Ledger, a Auth, jwtSecret []byte) http.Handler {
 	h := NewHandler(l, a)
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /ping", Ping)
 	mux.HandleFunc("POST /api/auth/register", h.Register)
 	mux.HandleFunc("POST /api/auth/login", h.Login)
-	mux.HandleFunc("POST /api/transactions", h.CreateTransaction)
-	mux.HandleFunc("GET /api/transactions", h.ListTransactions)
-	mux.HandleFunc("GET /api/transactions/export.csv", h.ExportTransactions)
-	mux.HandleFunc("POST /api/budgets", h.CreateBudget)
-	mux.HandleFunc("GET /api/budgets", h.ListBudgets)
-	mux.HandleFunc("GET /api/reports/summary", h.GetReportSummary)
+
+	// JWT навешиваем на каждый маршрут, а не на весь mux: так неизвестный путь
+	// и неподходящий метод отвечают 404 и 405, а не 401.
+	requireAuth := middleware.JWT(jwtSecret)
+	protected := func(pattern string, fn http.HandlerFunc) {
+		mux.Handle(pattern, requireAuth(fn))
+	}
+	protected("POST /api/transactions", h.CreateTransaction)
+	protected("GET /api/transactions", h.ListTransactions)
+	protected("GET /api/transactions/export.csv", h.ExportTransactions)
+	protected("POST /api/budgets", h.CreateBudget)
+	protected("GET /api/budgets", h.ListBudgets)
+	protected("GET /api/reports/summary", h.GetReportSummary)
 
 	return middleware.Logging(middleware.Recover(routeErrors(mux)))
 }

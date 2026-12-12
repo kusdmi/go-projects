@@ -71,6 +71,7 @@ services:
       LEDGER_TIMEOUT: ${LEDGER_TIMEOUT:-5s}
       AUTH_GRPC_ADDR: auth:9091
       AUTH_TIMEOUT: ${AUTH_TIMEOUT:-5s}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
     ports:
       - "${GATEWAY_PORT:-8080}:8080"
     # gRPC-клиенты подключаются лениво и сами переподключаются, поэтому ждать готовности ledger и auth не нужно.

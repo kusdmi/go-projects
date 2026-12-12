@@ -57,7 +57,7 @@ func TestRegister(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			w := doRequest(t, NewRouter(&fakeLedger{}, tt.auth), http.MethodPost, "/api/auth/register", tt.body)
+			w := doRequest(t, NewRouter(&fakeLedger{}, tt.auth, testSecret), http.MethodPost, "/api/auth/register", tt.body)
 
 			if w.Code != tt.wantStatus {
 				t.Errorf("expected status %d, got %d", tt.wantStatus, w.Code)
@@ -98,7 +98,7 @@ func TestLogin(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			w := doRequest(t, NewRouter(&fakeLedger{}, tt.auth), http.MethodPost, "/api/auth/login", tt.body)
+			w := doRequest(t, NewRouter(&fakeLedger{}, tt.auth, testSecret), http.MethodPost, "/api/auth/login", tt.body)
 
 			if w.Code != tt.wantStatus {
 				t.Errorf("expected status %d, got %d", tt.wantStatus, w.Code)
