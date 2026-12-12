@@ -296,13 +296,38 @@ func TestReportSummaryAmountFormat(t *testing.T) {
 	}
 }
 
-func TestUnknownRoute(t *testing.T) {
-	w := doRequest(t, NewRouter(&fakeLedger{}), http.MethodGet, "/api/unknown", "")
-
-	if w.Code != http.StatusNotFound {
-		t.Errorf("expected status 404, got %d", w.Code)
+func TestRouteErrors(t *testing.T) {
+	tests := []struct {
+		name       string
+		method     string
+		path       string
+		wantStatus int
+		wantCode   string
+		wantAllow  string
+	}{
+		{"unknown path", http.MethodGet, "/api/unknown", http.StatusNotFound, "not_found", ""},
+		{"unknown nested path", http.MethodPost, "/api/budgets/food", http.StatusNotFound, "not_found", ""},
+		{"wrong method on collection", http.MethodDelete, "/api/budgets", http.StatusMethodNotAllowed, "method_not_allowed", "GET, HEAD, POST"},
+		{"wrong method on ping", http.MethodPost, "/ping", http.StatusMethodNotAllowed, "method_not_allowed", "GET, HEAD"},
+		{"wrong method on report", http.MethodPut, "/api/reports/summary", http.StatusMethodNotAllowed, "method_not_allowed", "GET, HEAD"},
 	}
-	assertError(t, w, "not_found")
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := doRequest(t, NewRouter(&fakeLedger{}), tt.method, tt.path, "")
+
+			if w.Code != tt.wantStatus {
+				t.Errorf("expected status %d, got %d", tt.wantStatus, w.Code)
+			}
+			if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+				t.Errorf("expected application/json, got %q", ct)
+			}
+			if allow := w.Header().Get("Allow"); allow != tt.wantAllow {
+				t.Errorf("expected Allow %q, got %q", tt.wantAllow, allow)
+			}
+			assertError(t, w, tt.wantCode)
+		})
+	}
 }
 
 func TestInternalErrorIsHidden(t *testing.T) {

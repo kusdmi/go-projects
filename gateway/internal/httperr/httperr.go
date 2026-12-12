@@ -8,14 +8,15 @@ import (
 )
 
 const (
-	CodeValidation    = "validation_error"
-	CodeUnauthorized  = "unauthorized"
-	CodeNotFound      = "not_found"
-	CodeAlreadyExists = "already_exists"
-	CodeConflict      = "conflict"
-	CodeUnavailable   = "unavailable"
-	CodeTimeout       = "timeout"
-	CodeInternal      = "internal_error"
+	CodeValidation       = "validation_error"
+	CodeUnauthorized     = "unauthorized"
+	CodeNotFound         = "not_found"
+	CodeMethodNotAllowed = "method_not_allowed"
+	CodeAlreadyExists    = "already_exists"
+	CodeConflict         = "conflict"
+	CodeUnavailable      = "unavailable"
+	CodeTimeout          = "timeout"
+	CodeInternal         = "internal_error"
 )
 
 type response struct {

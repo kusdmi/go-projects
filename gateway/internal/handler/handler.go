@@ -43,10 +43,6 @@ func Ping(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-func NotFound(w http.ResponseWriter, r *http.Request) {
-	httperr.Write(w, http.StatusNotFound, httperr.CodeNotFound, "route not found")
-}
-
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
