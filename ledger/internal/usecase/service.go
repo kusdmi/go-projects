@@ -16,8 +16,8 @@ type BudgetRepository interface {
 type TransactionRepository interface {
 	Add(ctx context.Context, tx *domain.Transaction) error
 	List(ctx context.Context) ([]domain.Transaction, error)
-	CategorySpent(ctx context.Context, category string) (float64, error)
-	SummaryByCategory(ctx context.Context, from, to string) (map[string]float64, error)
+	CategorySpent(ctx context.Context, category string) (int64, error)
+	SummaryByCategory(ctx context.Context, from, to string) (map[string]int64, error)
 }
 
 type ReportCache interface {

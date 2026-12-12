@@ -25,7 +25,7 @@ func (f *fakeLedger) AddTransaction(_ context.Context, tx *ledger.Transaction) e
 	if f.addErr != nil {
 		return f.addErr
 	}
-	tx.ID = len(f.txs) + 1
+	tx.ID = int64(len(f.txs) + 1)
 	f.txs = append(f.txs, *tx)
 	return nil
 }
@@ -43,8 +43,8 @@ func (f *fakeLedger) ListBudgets(context.Context) ([]ledger.Budget, error) {
 	return f.budgets, f.listErr
 }
 
-func (f *fakeLedger) GetReportSummary(context.Context, string, string) (map[string]float64, error) {
-	return map[string]float64{"food": 450}, nil
+func (f *fakeLedger) GetReportSummary(context.Context, string, string) (map[string]int64, error) {
+	return map[string]int64{"food": 45050}, nil
 }
 
 func doRequest(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
@@ -78,13 +78,13 @@ func TestBudgetHandlers(t *testing.T) {
 		if ct := w.Header().Get("Content-Type"); !strings.Contains(ct, "application/json") {
 			t.Errorf("expected application/json, got %s", ct)
 		}
-		if len(fake.budgets) != 1 {
-			t.Errorf("expected budget to be saved, got %d", len(fake.budgets))
+		if len(fake.budgets) != 1 || fake.budgets[0].Limit != 500000 {
+			t.Errorf("expected budget with limit 500000 kopecks, got %+v", fake.budgets)
 		}
 	})
 
 	t.Run("get budgets", func(t *testing.T) {
-		fake := &fakeLedger{budgets: []ledger.Budget{{Category: "food", Limit: 5000}}}
+		fake := &fakeLedger{budgets: []ledger.Budget{{Category: "food", Limit: 500000}}}
 		w := doRequest(t, NewRouter(fake), http.MethodGet, "/api/budgets", "")
 
 		if w.Code != http.StatusOK {
@@ -94,7 +94,7 @@ func TestBudgetHandlers(t *testing.T) {
 		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
 			t.Fatalf("failed to decode response: %v", err)
 		}
-		if len(resp) != 1 || resp[0].Category != "food" || resp[0].Limit != 5000 {
+		if len(resp) != 1 || resp[0].Category != "food" || resp[0].Limit != "5000.00" {
 			t.Errorf("unexpected response body: %+v", resp)
 		}
 	})
@@ -144,6 +144,18 @@ func TestTransactionHandlers(t *testing.T) {
 			wantStatus: http.StatusBadRequest,
 		},
 		{
+			name:       "too many decimal places",
+			fake:       &fakeLedger{},
+			body:       `{"amount":10.555,"category":"food","date":"2025-09-10"}`,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "amount as text",
+			fake:       &fakeLedger{},
+			body:       `{"amount":"abc","category":"food","date":"2025-09-10"}`,
+			wantStatus: http.StatusBadRequest,
+		},
+		{
 			name:       "ledger failure",
 			fake:       &fakeLedger{addErr: errors.New("db is down")},
 			body:       `{"amount":450,"category":"food","date":"2025-09-10"}`,
@@ -171,10 +183,13 @@ func TestTransactionHandlers(t *testing.T) {
 		if resp.ID == 0 {
 			t.Errorf("expected generated ID, got 0")
 		}
+		if resp.Amount != "450.00" {
+			t.Errorf("expected amount 450.00, got %s", resp.Amount)
+		}
 	})
 
 	t.Run("get transactions", func(t *testing.T) {
-		fake := &fakeLedger{txs: []ledger.Transaction{{ID: 1, Amount: 450, Category: "food", Date: "2025-09-10"}}}
+		fake := &fakeLedger{txs: []ledger.Transaction{{ID: 1, Amount: 45000, Category: "food", Date: "2025-09-10"}}}
 		w := doRequest(t, NewRouter(fake), http.MethodGet, "/api/transactions", "")
 
 		if w.Code != http.StatusOK {
@@ -184,7 +199,7 @@ func TestTransactionHandlers(t *testing.T) {
 		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
 			t.Fatalf("failed to decode response: %v", err)
 		}
-		if len(resp) != 1 || resp[0].Amount != 450 || resp[0].Category != "food" {
+		if len(resp) != 1 || resp[0].Amount != "450.00" || resp[0].Category != "food" {
 			t.Errorf("unexpected response body: %+v", resp)
 		}
 	})
@@ -208,5 +223,13 @@ func TestReportSummaryHandler(t *testing.T) {
 				t.Errorf("expected status %d, got %d", tt.wantStatus, w.Code)
 			}
 		})
+	}
+}
+
+func TestReportSummaryAmountFormat(t *testing.T) {
+	w := doRequest(t, NewRouter(&fakeLedger{}), http.MethodGet, "/api/reports/summary?from=2025-09-01&to=2025-09-30", "")
+
+	if body := strings.TrimSpace(w.Body.String()); body != `{"food":450.50}` {
+		t.Errorf("unexpected body: %s", body)
 	}
 }

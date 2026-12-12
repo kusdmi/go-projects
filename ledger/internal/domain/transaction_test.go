@@ -10,10 +10,11 @@ func TestTransactionValidate(t *testing.T) {
 		tx      Transaction
 		wantErr bool
 	}{
-		{"valid", Transaction{Amount: 100, Category: "food"}, false},
+		{"valid", Transaction{Amount: 10000, Category: "food"}, false},
+		{"too large", Transaction{Amount: MaxAmount + 1, Category: "food"}, true},
 		{"zero amount", Transaction{Amount: 0, Category: "food"}, true},
-		{"negative amount", Transaction{Amount: -10, Category: "food"}, true},
-		{"empty category", Transaction{Amount: 100, Category: ""}, true},
+		{"negative amount", Transaction{Amount: -1000, Category: "food"}, true},
+		{"empty category", Transaction{Amount: 10000, Category: ""}, true},
 	}
 
 	for _, tt := range tests {

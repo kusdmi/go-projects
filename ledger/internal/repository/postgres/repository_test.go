@@ -55,10 +55,10 @@ func TestBudgetRepository(t *testing.T) {
 		t.Fatalf("expected ErrBudgetNotFound, got %v", err)
 	}
 
-	if err := repo.Set(ctx, domain.Budget{Category: "food", Limit: 5000}); err != nil {
+	if err := repo.Set(ctx, domain.Budget{Category: "food", Limit: 500000}); err != nil {
 		t.Fatalf("set budget: %v", err)
 	}
-	if err := repo.Set(ctx, domain.Budget{Category: "food", Limit: 7000}); err != nil {
+	if err := repo.Set(ctx, domain.Budget{Category: "food", Limit: 700050}); err != nil {
 		t.Fatalf("upsert budget: %v", err)
 	}
 
@@ -66,8 +66,8 @@ func TestBudgetRepository(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get budget: %v", err)
 	}
-	if b.Limit != 7000 {
-		t.Errorf("expected limit 7000 after upsert, got %.2f", b.Limit)
+	if b.Limit != 700050 {
+		t.Errorf("expected limit 700050 after upsert, got %d", b.Limit)
 	}
 
 	budgets, err := repo.List(ctx)
@@ -85,9 +85,9 @@ func TestTransactionRepository(t *testing.T) {
 	ctx := context.Background()
 
 	txs := []domain.Transaction{
-		{Amount: 1500, Category: "food", Description: "lunch", Date: "2025-09-10"},
-		{Amount: 500, Category: "food", Date: "2025-09-20"},
-		{Amount: 300, Category: "taxi", Date: "2025-10-01"},
+		{Amount: 150050, Category: "food", Description: "lunch", Date: "2025-09-10"},
+		{Amount: 49950, Category: "food", Date: "2025-09-20"},
+		{Amount: 30000, Category: "taxi", Date: "2025-10-01"},
 	}
 	for i := range txs {
 		if err := repo.Add(ctx, &txs[i]); err != nil {
@@ -105,7 +105,7 @@ func TestTransactionRepository(t *testing.T) {
 	if len(list) != len(txs) {
 		t.Fatalf("expected %d transactions, got %d", len(txs), len(list))
 	}
-	if last := list[len(list)-1]; last.Date != "2025-09-10" || last.Description != "lunch" {
+	if last := list[len(list)-1]; last.Amount != 150050 || last.Date != "2025-09-10" || last.Description != "lunch" {
 		t.Errorf("unexpected oldest transaction: %+v", last)
 	}
 
@@ -113,15 +113,15 @@ func TestTransactionRepository(t *testing.T) {
 	if err != nil {
 		t.Fatalf("category spent: %v", err)
 	}
-	if spent != 2000 {
-		t.Errorf("expected food spent 2000, got %.2f", spent)
+	if spent != 200000 {
+		t.Errorf("expected food spent 200000, got %d", spent)
 	}
 
 	summary, err := repo.SummaryByCategory(ctx, "2025-09-01", "2025-09-30")
 	if err != nil {
 		t.Fatalf("summary: %v", err)
 	}
-	if len(summary) != 1 || summary["food"] != 2000 {
+	if len(summary) != 1 || summary["food"] != 200000 {
 		t.Errorf("unexpected summary: %v", summary)
 	}
 }

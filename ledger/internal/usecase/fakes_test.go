@@ -41,12 +41,12 @@ func (f *fakeBudgets) List(context.Context) ([]domain.Budget, error) {
 
 type fakeTransactions struct {
 	items        []domain.Transaction
-	summary      map[string]float64
+	summary      map[string]int64
 	summaryCalls int
 }
 
 func (f *fakeTransactions) Add(_ context.Context, tx *domain.Transaction) error {
-	tx.ID = len(f.items) + 1
+	tx.ID = int64(len(f.items) + 1)
 	f.items = append(f.items, *tx)
 	return nil
 }
@@ -55,8 +55,8 @@ func (f *fakeTransactions) List(context.Context) ([]domain.Transaction, error) {
 	return f.items, nil
 }
 
-func (f *fakeTransactions) CategorySpent(_ context.Context, category string) (float64, error) {
-	var spent float64
+func (f *fakeTransactions) CategorySpent(_ context.Context, category string) (int64, error) {
+	var spent int64
 	for _, tx := range f.items {
 		if tx.Category == category {
 			spent += tx.Amount
@@ -65,7 +65,7 @@ func (f *fakeTransactions) CategorySpent(_ context.Context, category string) (fl
 	return spent, nil
 }
 
-func (f *fakeTransactions) SummaryByCategory(context.Context, string, string) (map[string]float64, error) {
+func (f *fakeTransactions) SummaryByCategory(context.Context, string, string) (map[string]int64, error) {
 	f.summaryCalls++
 	return f.summary, nil
 }

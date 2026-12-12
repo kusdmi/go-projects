@@ -15,7 +15,7 @@ type Ledger interface {
 	ListTransactions(ctx context.Context) ([]ledger.Transaction, error)
 	SetBudget(ctx context.Context, b ledger.Budget) error
 	ListBudgets(ctx context.Context) ([]ledger.Budget, error)
-	GetReportSummary(ctx context.Context, from, to string) (map[string]float64, error)
+	GetReportSummary(ctx context.Context, from, to string) (map[string]int64, error)
 }
 
 type Handler struct {
@@ -49,8 +49,11 @@ func (h *Handler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tx := req.ToDomain()
-
+	tx, err := req.ToDomain()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err := tx.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -89,7 +92,11 @@ func (h *Handler) CreateBudget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	b := req.ToDomain()
+	b, err := req.ToDomain()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err := b.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -131,5 +138,9 @@ func (h *Handler) GetReportSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, summary)
+	res := make(map[string]json.Number, len(summary))
+	for category, total := range summary {
+		res[category] = amountJSON(total)
+	}
+	writeJSON(w, http.StatusOK, res)
 }

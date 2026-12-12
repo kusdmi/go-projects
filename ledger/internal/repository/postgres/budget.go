@@ -21,7 +21,7 @@ func NewBudgetRepository(db *sql.DB) *BudgetRepository {
 func (r *BudgetRepository) Set(ctx context.Context, b domain.Budget) error {
 	query := `
 		INSERT INTO budgets (category, limit_amount)
-		VALUES ($1, $2)
+		VALUES ($1, $2::numeric / 100)
 		ON CONFLICT (category) DO UPDATE
 		SET limit_amount = EXCLUDED.limit_amount
 	`
@@ -33,7 +33,7 @@ func (r *BudgetRepository) Set(ctx context.Context, b domain.Budget) error {
 
 func (r *BudgetRepository) Get(ctx context.Context, category string) (domain.Budget, error) {
 	var b domain.Budget
-	query := `SELECT category, limit_amount FROM budgets WHERE category = $1`
+	query := `SELECT category, (limit_amount * 100)::bigint FROM budgets WHERE category = $1`
 	err := r.db.QueryRowContext(ctx, query, category).Scan(&b.Category, &b.Limit)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Budget{}, domain.ErrBudgetNotFound
@@ -45,7 +45,7 @@ func (r *BudgetRepository) Get(ctx context.Context, category string) (domain.Bud
 }
 
 func (r *BudgetRepository) List(ctx context.Context) ([]domain.Budget, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT category, limit_amount FROM budgets ORDER BY category`)
+	rows, err := r.db.QueryContext(ctx, `SELECT category, (limit_amount * 100)::bigint FROM budgets ORDER BY category`)
 	if err != nil {
 		return nil, fmt.Errorf("select budgets: %w", err)
 	}

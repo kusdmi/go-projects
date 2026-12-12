@@ -5,10 +5,10 @@ import (
 	"fmt"
 )
 
+// Budget — месячный лимит трат по категории. Limit хранится в копейках.
 type Budget struct {
-	Category string  `json:"category"`
-	Limit    float64 `json:"limit"`
-	Period   string  `json:"period,omitempty"`
+	Category string
+	Limit    int64
 }
 
 func (b Budget) Validate() error {
@@ -16,7 +16,10 @@ func (b Budget) Validate() error {
 		return errors.New("budget category cannot be empty")
 	}
 	if b.Limit <= 0 {
-		return fmt.Errorf("budget limit must be positive, got %.2f", b.Limit)
+		return fmt.Errorf("budget limit must be positive, got %s", FormatAmount(b.Limit))
+	}
+	if b.Limit > MaxAmount {
+		return errors.New("budget limit is too large")
 	}
 	return nil
 }

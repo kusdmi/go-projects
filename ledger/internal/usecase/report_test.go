@@ -9,7 +9,7 @@ import (
 
 func TestGetReportSummaryCache(t *testing.T) {
 	ctx := context.Background()
-	txs := &fakeTransactions{summary: map[string]float64{"food": 2000}}
+	txs := &fakeTransactions{summary: map[string]int64{"food": 200000}}
 	cache := &fakeCache{}
 	svc := New(&fakeBudgets{}, txs, cache, 30*time.Second)
 
@@ -40,14 +40,14 @@ func TestGetReportSummaryCache(t *testing.T) {
 }
 
 func TestGetReportSummaryCacheError(t *testing.T) {
-	txs := &fakeTransactions{summary: map[string]float64{"food": 2000}}
+	txs := &fakeTransactions{summary: map[string]int64{"food": 200000}}
 	svc := New(&fakeBudgets{}, txs, &fakeCache{getErr: errors.New("redis down")}, time.Second)
 
 	summary, err := svc.GetReportSummary(context.Background(), "2025-09-01", "2025-09-30")
 	if err != nil {
 		t.Fatalf("cache error must not fail the report: %v", err)
 	}
-	if summary["food"] != 2000 {
+	if summary["food"] != 200000 {
 		t.Errorf("unexpected summary: %v", summary)
 	}
 }

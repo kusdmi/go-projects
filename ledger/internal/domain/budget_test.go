@@ -10,10 +10,11 @@ func TestBudgetValidate(t *testing.T) {
 		b       Budget
 		wantErr bool
 	}{
-		{"valid", Budget{Category: "food", Limit: 1000}, false},
+		{"valid", Budget{Category: "food", Limit: 100000}, false},
 		{"zero limit", Budget{Category: "food", Limit: 0}, true},
-		{"negative limit", Budget{Category: "food", Limit: -100}, true},
-		{"empty category", Budget{Category: "", Limit: 1000}, true},
+		{"negative limit", Budget{Category: "food", Limit: -10000}, true},
+		{"empty category", Budget{Category: "", Limit: 100000}, true},
+		{"too large", Budget{Category: "food", Limit: MaxAmount + 1}, true},
 	}
 
 	for _, tt := range tests {

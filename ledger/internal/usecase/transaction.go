@@ -23,8 +23,9 @@ func (s *Service) AddTransaction(ctx context.Context, tx *domain.Transaction) er
 			return fmt.Errorf("add transaction: %w", err)
 		}
 		if spent+tx.Amount > budget.Limit {
-			return fmt.Errorf("%w for category %q: limit=%.2f, would be=%.2f",
-				domain.ErrBudgetExceeded, budget.Category, budget.Limit, spent+tx.Amount)
+			return fmt.Errorf("%w for category %q: limit=%s, would be=%s",
+				domain.ErrBudgetExceeded, budget.Category,
+				domain.FormatAmount(budget.Limit), domain.FormatAmount(spent+tx.Amount))
 		}
 	case !errors.Is(err, domain.ErrBudgetNotFound):
 		return fmt.Errorf("add transaction: check budget: %w", err)

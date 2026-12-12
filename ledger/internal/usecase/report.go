@@ -7,8 +7,8 @@ import (
 	"log/slog"
 )
 
-// GetReportSummary возвращает суммы расходов по категориям за период, результат кешируется.
-func (s *Service) GetReportSummary(ctx context.Context, from, to string) (map[string]float64, error) {
+// GetReportSummary возвращает суммы расходов по категориям за период в копейках, результат кешируется.
+func (s *Service) GetReportSummary(ctx context.Context, from, to string) (map[string]int64, error) {
 	key := fmt.Sprintf("report:summary:%s:%s", from, to)
 
 	if summary, ok := s.cachedSummary(ctx, key); ok {
@@ -35,7 +35,7 @@ func (s *Service) GetReportSummary(ctx context.Context, from, to string) (map[st
 	return summary, nil
 }
 
-func (s *Service) cachedSummary(ctx context.Context, key string) (map[string]float64, bool) {
+func (s *Service) cachedSummary(ctx context.Context, key string) (map[string]int64, bool) {
 	data, ok, err := s.reportCache.Get(ctx, key)
 	if err != nil {
 		slog.Warn("cache get failed", "key", key, "err", err)
@@ -45,7 +45,7 @@ func (s *Service) cachedSummary(ctx context.Context, key string) (map[string]flo
 		return nil, false
 	}
 
-	var summary map[string]float64
+	var summary map[string]int64
 	if err := json.Unmarshal(data, &summary); err != nil {
 		slog.Warn("cache value is broken", "key", key, "err", err)
 		return nil, false
