@@ -20,11 +20,7 @@ func TestImportTransactions(t *testing.T) {
 		"2025-10-01,500,food,next month\n"
 
 	txs := &fakeTransactions{budgets: []domain.Budget{food}}
-	cache := &fakeCache{data: map[string][]byte{
-		"report:summary:1:2025-09-01:2025-09-30": []byte("{}"),
-		"report:summary:2:2025-09-01:2025-09-30": []byte("{}"),
-	}}
-	svc := New(&fakeBudgets{}, txs, Caches{Reports: cache})
+	svc := newService(&fakeBudgets{}, txs, Caches{})
 
 	res, err := svc.ImportTransactions(context.Background(), 1, []byte(csv))
 	if err != nil {
@@ -55,15 +51,10 @@ func TestImportTransactions(t *testing.T) {
 			t.Errorf("expected transactions of user 1, got %+v", tx)
 		}
 	}
-
-	if !reflect.DeepEqual(cache.deleted, []string{"report:summary:1:2025-09-01:2025-09-30"}) {
-		t.Errorf("expected only reports of user 1 to be invalidated, got %v", cache.deleted)
-	}
 }
 
 func TestImportTransactionsNothingImported(t *testing.T) {
-	cache := &fakeCache{data: map[string][]byte{"report:summary:1:2025-09-01:2025-09-30": []byte("{}")}}
-	svc := New(&fakeBudgets{}, &fakeTransactions{}, Caches{Reports: cache})
+	svc := newService(&fakeBudgets{}, &fakeTransactions{}, Caches{})
 
 	res, err := svc.ImportTransactions(context.Background(), 1, []byte("date,amount,category,description\n2025-09-01,-1,food,\n"))
 	if err != nil {
@@ -71,9 +62,6 @@ func TestImportTransactionsNothingImported(t *testing.T) {
 	}
 	if res.Total != 1 || res.Imported != 0 || res.Failed() != 1 {
 		t.Errorf("unexpected result %+v", res)
-	}
-	if len(cache.deleted) != 0 {
-		t.Errorf("expected no invalidation when nothing is imported, got %v", cache.deleted)
 	}
 }
 
@@ -93,7 +81,7 @@ func TestImportTransactionsErrors(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			svc := New(&fakeBudgets{}, tt.txs, Caches{})
+			svc := newService(&fakeBudgets{}, tt.txs, Caches{})
 			if _, err := svc.ImportTransactions(context.Background(), tt.userID, []byte(tt.csv)); !errors.Is(err, tt.wantErr) {
 				t.Errorf("expected %v, got %v", tt.wantErr, err)
 			}
@@ -102,7 +90,7 @@ func TestImportTransactionsErrors(t *testing.T) {
 }
 
 func TestImportTransactionsInvalidFile(t *testing.T) {
-	svc := New(&fakeBudgets{}, &fakeTransactions{}, Caches{})
+	svc := newService(&fakeBudgets{}, &fakeTransactions{}, Caches{})
 
 	_, err := svc.ImportTransactions(context.Background(), 1, []byte("amount,date\n"))
 	var ve *domain.ValidationError
@@ -125,17 +113,18 @@ func (f *flakyTransactions) Add(ctx context.Context, tx *domain.Transaction, che
 	return f.fakeTransactions.Add(ctx, tx, check)
 }
 
-func TestImportTransactionsInvalidatesCacheOnPartialFailure(t *testing.T) {
+func TestImportTransactionsKeepsRowsBeforeFailure(t *testing.T) {
 	dbErr := errors.New("connection refused")
-	txs := &flakyTransactions{fakeTransactions: &fakeTransactions{}, ok: 1, err: dbErr}
-	cache := &fakeCache{data: map[string][]byte{"report:summary:1:2025-09-01:2025-09-30": []byte("{}")}}
-	svc := New(&fakeBudgets{}, txs, Caches{Reports: cache})
+	inner := &fakeTransactions{}
+	txs := &flakyTransactions{fakeTransactions: inner, ok: 1, err: dbErr}
+	budgets := &fakeBudgets{}
+	svc := New(budgets, txs, &fakeSnapshots{budgets: budgets, txs: inner}, Caches{})
 
 	csv := "date,amount,category,description\n2025-09-01,1,food,\n2025-09-02,1,food,\n"
 	if _, err := svc.ImportTransactions(context.Background(), 1, []byte(csv)); !errors.Is(err, dbErr) {
 		t.Fatalf("expected %v, got %v", dbErr, err)
 	}
-	if len(cache.deleted) != 1 {
-		t.Errorf("expected reports to be invalidated after the saved row, got %v", cache.deleted)
+	if len(inner.items) != 1 {
+		t.Errorf("expected the row before the failure to stay saved, got %+v", inner.items)
 	}
 }

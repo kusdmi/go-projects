@@ -26,7 +26,7 @@ func TestSetBudget(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			budgets := &fakeBudgets{}
-			svc := New(budgets, &fakeTransactions{}, Caches{})
+			svc := newService(budgets, &fakeTransactions{}, Caches{})
 
 			got, err := svc.SetBudget(context.Background(), tt.in)
 			if (err != nil) != tt.wantErr {
@@ -49,7 +49,7 @@ func TestListBudgetsCache(t *testing.T) {
 		{UserID: 2, Category: "taxi", Limit: 100000},
 	}}
 	cache := &fakeCache{}
-	svc := New(budgets, &fakeTransactions{}, Caches{Budgets: cache, BudgetsTTL: 20 * time.Second})
+	svc := newService(budgets, &fakeTransactions{}, Caches{Budgets: cache, BudgetsTTL: 20 * time.Second})
 
 	first, err := svc.ListBudgets(ctx, 1)
 	if err != nil {
@@ -58,7 +58,7 @@ func TestListBudgetsCache(t *testing.T) {
 	if budgets.listCalls != 1 {
 		t.Fatalf("cache miss must query repository once, got %d calls", budgets.listCalls)
 	}
-	if _, ok := cache.data["budgets:all:1"]; !ok {
+	if _, ok := cache.data["budgets:all:1:v0"]; !ok {
 		t.Fatalf("budgets were not written to cache, keys: %v", cache.data)
 	}
 	if cache.ttl != 20*time.Second {
@@ -86,7 +86,7 @@ func TestListBudgetsCache(t *testing.T) {
 
 func TestListBudgetsCacheError(t *testing.T) {
 	budgets := &fakeBudgets{items: []domain.Budget{{UserID: 1, Category: "food", Limit: 500000}}}
-	svc := New(budgets, &fakeTransactions{}, Caches{Budgets: &fakeCache{getErr: errors.New("redis down")}, BudgetsTTL: time.Second})
+	svc := newService(budgets, &fakeTransactions{}, Caches{Budgets: &fakeCache{getErr: errors.New("redis down")}, BudgetsTTL: time.Second})
 
 	got, err := svc.ListBudgets(context.Background(), 1)
 	if err != nil {
@@ -101,36 +101,56 @@ func TestSetBudgetInvalidatesBudgetsCache(t *testing.T) {
 	ctx := context.Background()
 	budgets := &fakeBudgets{}
 	cache := &fakeCache{}
-	svc := New(budgets, &fakeTransactions{}, Caches{Budgets: cache, BudgetsTTL: time.Minute})
+	svc := newService(budgets, &fakeTransactions{}, Caches{Budgets: cache, BudgetsTTL: time.Minute})
 
 	if _, err := svc.ListBudgets(ctx, 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.SetBudget(ctx, domain.Budget{UserID: 1, Category: "food", Limit: 500000}); err != nil {
+	if _, err := svc.ListBudgets(ctx, 2); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(cache.deleted, []string{"budgets:all:1"}) {
-		t.Errorf("expected budgets:all:1 to be invalidated, deleted: %v", cache.deleted)
+	if _, err := svc.SetBudget(ctx, domain.Budget{UserID: 1, Category: "food", Limit: 500000}); err != nil {
+		t.Fatal(err)
 	}
 
 	got, err := svc.ListBudgets(ctx, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if budgets.listCalls != 2 || len(got) != 1 {
+	if budgets.listCalls != 3 || len(got) != 1 {
 		t.Errorf("list after SetBudget must come from repository, calls %d, budgets %+v", budgets.listCalls, got)
+	}
+	if _, ok := cache.data["budgets:all:1:v1"]; !ok {
+		t.Errorf("list must be cached under the new version, keys: %v", cache.data)
+	}
+
+	if _, err := svc.ListBudgets(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	if budgets.listCalls != 3 {
+		t.Errorf("SetBudget of user 1 must keep cache of user 2, repository calls: %d", budgets.listCalls)
 	}
 }
 
 func TestSetBudgetKeepsCacheOnError(t *testing.T) {
-	cache := &fakeCache{}
-	svc := New(&fakeBudgets{err: errors.New("connection refused")}, &fakeTransactions{}, Caches{Budgets: cache})
+	ctx := context.Background()
+	budgets := &fakeBudgets{}
+	svc := newService(budgets, &fakeTransactions{}, Caches{Budgets: &fakeCache{}, BudgetsTTL: time.Minute})
 
-	if _, err := svc.SetBudget(context.Background(), domain.Budget{UserID: 1, Category: "food", Limit: 500000}); err == nil {
+	if _, err := svc.ListBudgets(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	budgets.err = errors.New("connection refused")
+	if _, err := svc.SetBudget(ctx, domain.Budget{UserID: 1, Category: "food", Limit: 500000}); err == nil {
 		t.Fatal("expected error")
 	}
-	if len(cache.deleted) != 0 {
-		t.Errorf("failed SetBudget must not invalidate cache, deleted: %v", cache.deleted)
+	budgets.err = nil
+
+	if _, err := svc.ListBudgets(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if budgets.listCalls != 1 {
+		t.Errorf("failed SetBudget must keep cache, repository calls: %d", budgets.listCalls)
 	}
 }
 
@@ -138,7 +158,7 @@ func TestSetBudgetInvalidatesReports(t *testing.T) {
 	ctx := context.Background()
 	txs := &fakeTransactions{summary: map[string]int64{"food": 200000}}
 	cache := &fakeCache{}
-	svc := New(&fakeBudgets{}, txs, Caches{Reports: cache, ReportTTL: time.Minute, Budgets: cache, BudgetsTTL: time.Minute})
+	svc := newService(&fakeBudgets{}, txs, Caches{Reports: cache, ReportTTL: time.Minute, Budgets: cache, BudgetsTTL: time.Minute})
 
 	if _, err := svc.GetReportSummary(ctx, 1, "2025-09-01", "2025-09-30"); err != nil {
 		t.Fatal(err)

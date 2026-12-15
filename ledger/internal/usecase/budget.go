@@ -3,12 +3,13 @@ package usecase
 import (
 	"context"
 	"fmt"
-	"log/slog"
 
 	"example.com/finance/ledger/internal/domain"
 )
 
 // SetBudget создаёт или обновляет бюджет и возвращает его с нормализованной категорией.
+// Сбрасывать кеш не нужно: репозиторий в той же транзакции увеличивает версию данных
+// пользователя, и закешированные список бюджетов и отчёты перестают читаться.
 func (s *Service) SetBudget(ctx context.Context, b domain.Budget) (domain.Budget, error) {
 	b.Category = domain.NormalizeCategory(b.Category)
 	if err := b.Validate(); err != nil {
@@ -17,8 +18,6 @@ func (s *Service) SetBudget(ctx context.Context, b domain.Budget) (domain.Budget
 	if err := s.budgets.Set(ctx, b); err != nil {
 		return domain.Budget{}, fmt.Errorf("set budget: %w", err)
 	}
-	s.invalidateBudgets(ctx, b.UserID)
-	s.invalidateReports(ctx, b.UserID)
 	return b, nil
 }
 
@@ -26,39 +25,35 @@ func (s *Service) GetBudget(ctx context.Context, userID int64, category string) 
 	return s.budgets.Get(ctx, userID, domain.NormalizeCategory(category))
 }
 
+// ListBudgets возвращает бюджеты пользователя. Список кешируется так же, как отчёт:
+// под ключом с версией данных пользователя.
 func (s *Service) ListBudgets(ctx context.Context, userID int64) ([]domain.Budget, error) {
 	if userID <= 0 {
 		return nil, domain.ErrUserRequired
 	}
 
-	key := budgetsKey(userID)
-	var cached []domain.Budget
-	if readCache(ctx, s.caches.Budgets, key, &cached) {
-		return cached, nil
+	cache := s.caches.Budgets
+	if cache != nil {
+		version, err := s.snapshots.Version(ctx, userID)
+		if err != nil {
+			return nil, fmt.Errorf("list budgets: %w", err)
+		}
+		var cached []domain.Budget
+		if readCache(ctx, cache, budgetsKey(userID, version), &cached) {
+			return cached, nil
+		}
 	}
 
-	budgets, err := s.budgets.List(ctx, userID)
+	list, err := s.snapshots.BudgetList(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list budgets: %w", err)
 	}
-	writeCache(ctx, s.caches.Budgets, key, budgets, s.caches.BudgetsTTL)
-	return budgets, nil
+	if cache != nil {
+		writeCache(ctx, cache, budgetsKey(userID, list.Version), list.Budgets, s.caches.BudgetsTTL)
+	}
+	return list.Budgets, nil
 }
 
-func budgetsKey(userID int64) string {
-	return fmt.Sprintf("budgets:all:%d", userID)
-}
-
-// invalidateBudgets удаляет кешированный список бюджетов пользователя. Ошибка Redis только логируется:
-// бюджет уже сохранён, а устаревший список сам истечёт по TTL.
-func (s *Service) invalidateBudgets(ctx context.Context, userID int64) {
-	if s.caches.Budgets == nil {
-		return
-	}
-	key := budgetsKey(userID)
-	if err := s.caches.Budgets.Delete(ctx, key); err != nil {
-		slog.Warn("cache invalidation failed", "key", key, "err", err)
-		return
-	}
-	slog.Info("cache invalidated", "key", key)
+func budgetsKey(userID, version int64) string {
+	return fmt.Sprintf("budgets:all:%d:v%d", userID, version)
 }

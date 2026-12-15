@@ -157,11 +157,7 @@ func scanTransactions(rows *sql.Rows, userID int64) ([]domain.Transaction, error
 	return txs, rows.Err()
 }
 
-// SummaryByCategory возвращает траты пользователя по категориям за период [from, to] в копейках.
-func (r *TransactionRepository) SummaryByCategory(ctx context.Context, userID int64, from, to string) (map[string]int64, error) {
-	return summaryByCategory(ctx, r.db, userID, from, to)
-}
-
+// summaryByCategory возвращает траты пользователя по категориям за период [from, to] в копейках.
 func summaryByCategory(ctx context.Context, q querier, userID int64, from, to string) (map[string]int64, error) {
 	query := `
 		SELECT category, (SUM(amount) * 100)::bigint

@@ -9,7 +9,6 @@ import (
 type BudgetRepository interface {
 	Set(ctx context.Context, b domain.Budget) error
 	Get(ctx context.Context, userID int64, category string) (domain.Budget, error)
-	List(ctx context.Context, userID int64) ([]domain.Budget, error)
 }
 
 type TransactionRepository interface {
@@ -19,7 +18,6 @@ type TransactionRepository interface {
 	Add(ctx context.Context, tx *domain.Transaction, check func(b domain.Budget, monthSpent int64) error) error
 	List(ctx context.Context, userID int64, f domain.TransactionFilter) ([]domain.Transaction, error)
 	ListByPeriod(ctx context.Context, userID int64, from, to string) ([]domain.Transaction, error)
-	SummaryByCategory(ctx context.Context, userID int64, from, to string) (map[string]int64, error)
 }
 
 // ReportData — траты по категориям и бюджеты пользователя, прочитанные одним снимком БД,
@@ -48,13 +46,15 @@ type SnapshotRepository interface {
 type Service struct {
 	budgets      BudgetRepository
 	transactions TransactionRepository
+	snapshots    SnapshotRepository
 	caches       Caches
 }
 
-func New(budgets BudgetRepository, transactions TransactionRepository, caches Caches) *Service {
+func New(budgets BudgetRepository, transactions TransactionRepository, snapshots SnapshotRepository, caches Caches) *Service {
 	return &Service{
 		budgets:      budgets,
 		transactions: transactions,
+		snapshots:    snapshots,
 		caches:       caches,
 	}
 }

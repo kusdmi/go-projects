@@ -11,7 +11,7 @@ import (
 func TestReadMethodsRequireUser(t *testing.T) {
 	ctx := context.Background()
 	txs := &fakeTransactions{}
-	svc := New(&fakeBudgets{}, txs, Caches{})
+	svc := newService(&fakeBudgets{}, txs, Caches{})
 
 	tests := []struct {
 		name string

@@ -27,16 +27,10 @@ func (s *Service) ImportTransactions(ctx context.Context, userID int64, data []b
 	}
 
 	res := domain.ImportResult{Total: len(rows) + len(rowErrs), Errors: rowErrs}
-	defer func() {
-		if res.Imported > 0 {
-			// Кеш сбрасываем, даже если клиент уже отключился: сохранённые строки остаются в БД.
-			s.invalidateReports(context.WithoutCancel(ctx), userID)
-		}
-	}()
 
 	for _, row := range rows {
 		tx := row.Transaction
-		err := s.saveTransaction(ctx, &tx)
+		err := s.AddTransaction(ctx, &tx)
 		var ve *domain.ValidationError
 		switch {
 		case err == nil:

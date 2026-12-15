@@ -8,38 +8,24 @@ import (
 	"time"
 )
 
-type ReportCache interface {
+// Cache — хранилище закешированных ответов. Удалять ключи не нужно: в каждый ключ входит
+// версия данных пользователя, после записи ключи старой версии больше не читаются
+// и истекают по TTL.
+type Cache interface {
 	Get(ctx context.Context, key string) ([]byte, bool, error)
 	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
-	// DeleteMatch удаляет ключи по glob-шаблону и возвращает удалённые.
-	DeleteMatch(ctx context.Context, pattern string) ([]string, error)
 }
 
-type BudgetCache interface {
-	Get(ctx context.Context, key string) ([]byte, bool, error)
-	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
-	Delete(ctx context.Context, keys ...string) error
-}
-
-// Caches — кеши сервиса. Нулевое значение (или nil в поле кеша) — работа без кеша,
-// например когда Redis недоступен при старте.
+// Caches — кеши сервиса. Нулевое значение (или nil в поле кеша) — работа без кеша.
 type Caches struct {
-	Reports    ReportCache
+	Reports    Cache
 	ReportTTL  time.Duration
-	Budgets    BudgetCache
+	Budgets    Cache
 	BudgetsTTL time.Duration
 }
 
-type cacheReadWriter interface {
-	Get(ctx context.Context, key string) ([]byte, bool, error)
-	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
-}
-
 // readCache читает JSON из кеша в v. Ошибки кеша только логируются: при false значение берётся из БД.
-func readCache(ctx context.Context, c cacheReadWriter, key string, v any) bool {
-	if c == nil {
-		return false
-	}
+func readCache(ctx context.Context, c Cache, key string, v any) bool {
 	data, ok, err := c.Get(ctx, key)
 	if err != nil {
 		slog.Warn("cache get failed", "key", key, "err", err)
@@ -61,10 +47,7 @@ func readCache(ctx context.Context, c cacheReadWriter, key string, v any) bool {
 	return true
 }
 
-func writeCache(ctx context.Context, c cacheReadWriter, key string, v any, ttl time.Duration) {
-	if c == nil {
-		return
-	}
+func writeCache(ctx context.Context, c Cache, key string, v any, ttl time.Duration) {
 	data, err := json.Marshal(v)
 	if err != nil {
 		slog.Warn("marshal cache value", "key", key, "err", err)

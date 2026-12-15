@@ -15,7 +15,7 @@ func TestExportTransactions(t *testing.T) {
 		{UserID: 1, Amount: 100, Category: "food", Date: "2025-10-01"},
 		{UserID: 2, Amount: 99900, Category: "food", Date: "2025-09-15"},
 	}}
-	svc := New(&fakeBudgets{}, txs, Caches{})
+	svc := newService(&fakeBudgets{}, txs, Caches{})
 
 	got, err := svc.ExportTransactions(context.Background(), 1, "2025-09-01", "2025-09-30")
 	if err != nil {
@@ -30,7 +30,7 @@ func TestExportTransactions(t *testing.T) {
 }
 
 func TestExportTransactionsEmpty(t *testing.T) {
-	svc := New(&fakeBudgets{}, &fakeTransactions{}, Caches{})
+	svc := newService(&fakeBudgets{}, &fakeTransactions{}, Caches{})
 
 	got, err := svc.ExportTransactions(context.Background(), 1, "2025-09-01", "2025-09-30")
 	if err != nil {
@@ -60,7 +60,7 @@ func TestExportTransactionsErrors(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			svc := New(&fakeBudgets{}, &fakeTransactions{addErr: tt.repoErr}, Caches{})
+			svc := newService(&fakeBudgets{}, &fakeTransactions{addErr: tt.repoErr}, Caches{})
 			if _, err := svc.ExportTransactions(context.Background(), tt.userID, tt.from, tt.to); !tt.check(err) {
 				t.Errorf("unexpected error: %v", err)
 			}

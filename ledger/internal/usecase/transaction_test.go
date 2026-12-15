@@ -3,8 +3,8 @@ package usecase
 import (
 	"context"
 	"errors"
-	"reflect"
 	"testing"
+	"time"
 
 	"example.com/finance/ledger/internal/domain"
 )
@@ -87,7 +87,7 @@ func TestAddTransaction(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			txs := &fakeTransactions{items: tt.existing, budgets: tt.budgets}
-			svc := New(&fakeBudgets{}, txs, Caches{})
+			svc := newService(&fakeBudgets{}, txs, Caches{})
 
 			err := svc.AddTransaction(context.Background(), &tt.tx)
 			if !errors.Is(err, tt.wantErr) {
@@ -117,7 +117,7 @@ func TestAddTransactionInvalid(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			txs := &fakeTransactions{}
-			svc := New(&fakeBudgets{}, txs, Caches{})
+			svc := newService(&fakeBudgets{}, txs, Caches{})
 
 			if err := svc.AddTransaction(context.Background(), &tt.tx); err == nil {
 				t.Fatal("expected validation error, got nil")
@@ -131,7 +131,7 @@ func TestAddTransactionInvalid(t *testing.T) {
 
 func TestAddTransactionRepositoryError(t *testing.T) {
 	dbErr := errors.New("connection refused")
-	svc := New(&fakeBudgets{}, &fakeTransactions{addErr: dbErr}, Caches{})
+	svc := newService(&fakeBudgets{}, &fakeTransactions{addErr: dbErr}, Caches{})
 
 	err := svc.AddTransaction(context.Background(), &domain.Transaction{UserID: 1, Amount: 1000, Category: "food", Date: "2025-09-10"})
 	if !errors.Is(err, dbErr) {
@@ -156,7 +156,7 @@ func TestListTransactionsFilter(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			txs := &fakeTransactions{}
-			svc := New(&fakeBudgets{}, txs, Caches{})
+			svc := newService(&fakeBudgets{}, txs, Caches{})
 
 			_, err := svc.ListTransactions(context.Background(), 1, tt.in)
 			if tt.wantErr {
@@ -177,43 +177,48 @@ func TestListTransactionsFilter(t *testing.T) {
 }
 
 func TestAddTransactionInvalidatesReports(t *testing.T) {
-	newCache := func() *fakeCache {
-		return &fakeCache{data: map[string][]byte{
-			"report:summary:1:2025-09-01:2025-09-30":  []byte("{}"),
-			"report:summary:1:2025-01-01:2025-12-31":  []byte("{}"),
-			"report:summary:12:2025-09-01:2025-09-30": []byte("{}"),
-			"budgets:all:1": []byte("[]"),
-		}}
-	}
-
 	tests := []struct {
-		name        string
-		budgets     []domain.Budget
-		wantDeleted []string
-		wantErr     error
+		name      string
+		budgets   []domain.Budget
+		wantErr   error
+		wantCalls int
 	}{
+		{name: "saved transaction rebuilds report", wantCalls: 2},
 		{
-			name:        "saved transaction drops only this user reports",
-			wantDeleted: []string{"report:summary:1:2025-01-01:2025-12-31", "report:summary:1:2025-09-01:2025-09-30"},
-		},
-		{
-			name:    "rejected transaction keeps cache",
-			budgets: []domain.Budget{{UserID: 1, Category: "food", Limit: 100}},
-			wantErr: domain.ErrBudgetExceeded,
+			name:      "rejected transaction keeps cache",
+			budgets:   []domain.Budget{{UserID: 1, Category: "food", Limit: 100}},
+			wantErr:   domain.ErrBudgetExceeded,
+			wantCalls: 1,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cache := newCache()
-			svc := New(&fakeBudgets{}, &fakeTransactions{budgets: tt.budgets}, Caches{Reports: cache, Budgets: cache})
+			ctx := context.Background()
+			txs := &fakeTransactions{budgets: tt.budgets}
+			svc := newService(&fakeBudgets{}, txs, Caches{Reports: &fakeCache{}, ReportTTL: time.Minute})
+
+			if _, err := svc.GetReportSummary(ctx, 1, "2025-09-01", "2025-09-30"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.GetReportSummary(ctx, 2, "2025-09-01", "2025-09-30"); err != nil {
+				t.Fatal(err)
+			}
 
 			tx := domain.Transaction{UserID: 1, Amount: 10000, Category: "food", Date: "2025-09-10"}
-			if err := svc.AddTransaction(context.Background(), &tx); !errors.Is(err, tt.wantErr) {
+			if err := svc.AddTransaction(ctx, &tx); !errors.Is(err, tt.wantErr) {
 				t.Fatalf("AddTransaction() error = %v, want %v", err, tt.wantErr)
 			}
-			if !reflect.DeepEqual(cache.deleted, tt.wantDeleted) {
-				t.Errorf("deleted keys %v, want %v", cache.deleted, tt.wantDeleted)
+
+			if _, err := svc.GetReportSummary(ctx, 1, "2025-09-01", "2025-09-30"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.GetReportSummary(ctx, 2, "2025-09-01", "2025-09-30"); err != nil {
+				t.Fatal(err)
+			}
+			// Два первых отчёта посчитаны всегда, дальше пересчитывается только отчёт пользователя 1.
+			if got := txs.summaryCalls - 2; got != tt.wantCalls-1 {
+				t.Errorf("expected %d rebuilt reports after AddTransaction, got %d", tt.wantCalls-1, got)
 			}
 		})
 	}

@@ -62,10 +62,6 @@ func (r *BudgetRepository) Get(ctx context.Context, userID int64, category strin
 	return b, nil
 }
 
-func (r *BudgetRepository) List(ctx context.Context, userID int64) ([]domain.Budget, error) {
-	return listBudgets(ctx, r.db, userID)
-}
-
 func listBudgets(ctx context.Context, q querier, userID int64) ([]domain.Budget, error) {
 	query := `
 		SELECT category, (limit_amount * 100)::bigint

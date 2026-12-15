@@ -77,12 +77,12 @@ func TestBudgetRepository(t *testing.T) {
 		t.Errorf("expected user 1 limit 700050 after upsert, got %+v", b)
 	}
 
-	budgets, err := repo.List(ctx, 1)
+	list, err := NewSnapshotRepository(db).BudgetList(ctx, 1)
 	if err != nil {
 		t.Fatalf("list budgets: %v", err)
 	}
-	if len(budgets) != 1 {
-		t.Errorf("expected 1 budget of user 1, got %d", len(budgets))
+	if len(list.Budgets) != 1 {
+		t.Errorf("expected 1 budget of user 1, got %d", len(list.Budgets))
 	}
 }
 
@@ -153,13 +153,6 @@ func TestTransactionRepository(t *testing.T) {
 		t.Errorf("expected two september transactions of user 1 in date order, got %+v", period)
 	}
 
-	summary, err := repo.SummaryByCategory(ctx, 1, "2025-09-01", "2025-09-30")
-	if err != nil {
-		t.Fatalf("summary: %v", err)
-	}
-	if len(summary) != 1 || summary["food"] != 200000 {
-		t.Errorf("unexpected summary: %v", summary)
-	}
 }
 
 // Миграция 00003 должна накатываться на базу, где уже есть строки, и откатываться обратно.

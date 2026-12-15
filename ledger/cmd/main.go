@@ -54,6 +54,7 @@ func run() error {
 	svc := usecase.New(
 		postgres.NewBudgetRepository(db),
 		postgres.NewTransactionRepository(db),
+		postgres.NewSnapshotRepository(db),
 		caches,
 	)
 

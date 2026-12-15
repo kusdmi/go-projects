@@ -16,7 +16,7 @@ func TestGetReportSummary(t *testing.T) {
 		{UserID: 1, Category: "food", Limit: 100000},
 		{UserID: 2, Category: "taxi", Limit: 100},
 	}}
-	svc := New(budgets, txs, Caches{})
+	svc := newService(budgets, txs, Caches{})
 
 	got, err := svc.GetReportSummary(context.Background(), 1, "2025-09-01", "2025-09-30")
 	if err != nil {
@@ -33,7 +33,7 @@ func TestGetReportSummary(t *testing.T) {
 
 func TestGetReportSummaryInvalidPeriod(t *testing.T) {
 	txs := &fakeTransactions{}
-	svc := New(&fakeBudgets{}, txs, Caches{})
+	svc := newService(&fakeBudgets{}, txs, Caches{})
 
 	_, err := svc.GetReportSummary(context.Background(), 1, "2025-09-30", "2025-09-01")
 	var ve *domain.ValidationError
@@ -50,7 +50,7 @@ func TestGetReportSummaryCache(t *testing.T) {
 	txs := &fakeTransactions{summary: map[string]int64{"food": 200000}}
 	budgets := &fakeBudgets{items: []domain.Budget{{UserID: 1, Category: "food", Limit: 400000}}}
 	cache := &fakeCache{}
-	svc := New(budgets, txs, Caches{Reports: cache, ReportTTL: 30 * time.Second})
+	svc := newService(budgets, txs, Caches{Reports: cache, ReportTTL: 30 * time.Second})
 
 	first, err := svc.GetReportSummary(ctx, 1, "2025-09-01", "2025-09-30")
 	if err != nil {
@@ -59,7 +59,7 @@ func TestGetReportSummaryCache(t *testing.T) {
 	if txs.summaryCalls != 1 {
 		t.Fatalf("cache miss must query repository once, got %d calls", txs.summaryCalls)
 	}
-	if _, ok := cache.data["report:summary:1:2025-09-01:2025-09-30"]; !ok {
+	if _, ok := cache.data["report:summary:1:v0:2025-09-01:2025-09-30"]; !ok {
 		t.Fatalf("report was not written to cache, keys: %v", cache.data)
 	}
 	if cache.ttl != 30*time.Second {
@@ -81,9 +81,9 @@ func TestGetReportSummaryCache(t *testing.T) {
 func TestGetReportSummaryIgnoresOldCacheFormat(t *testing.T) {
 	txs := &fakeTransactions{summary: map[string]int64{"food": 200000}}
 	cache := &fakeCache{data: map[string][]byte{
-		"report:summary:1:2025-09-01:2025-09-30": []byte(`{"food":100}`),
+		"report:summary:1:v0:2025-09-01:2025-09-30": []byte(`{"food":100}`),
 	}}
-	svc := New(&fakeBudgets{}, txs, Caches{Reports: cache, ReportTTL: time.Minute})
+	svc := newService(&fakeBudgets{}, txs, Caches{Reports: cache, ReportTTL: time.Minute})
 
 	report, err := svc.GetReportSummary(context.Background(), 1, "2025-09-01", "2025-09-30")
 	if err != nil {
@@ -96,7 +96,7 @@ func TestGetReportSummaryIgnoresOldCacheFormat(t *testing.T) {
 
 func TestGetReportSummaryCacheError(t *testing.T) {
 	txs := &fakeTransactions{summary: map[string]int64{"food": 200000}}
-	svc := New(&fakeBudgets{}, txs, Caches{Reports: &fakeCache{getErr: errors.New("redis down")}, ReportTTL: time.Second})
+	svc := newService(&fakeBudgets{}, txs, Caches{Reports: &fakeCache{getErr: errors.New("redis down")}, ReportTTL: time.Second})
 
 	report, err := svc.GetReportSummary(context.Background(), 1, "2025-09-01", "2025-09-30")
 	if err != nil {
@@ -110,7 +110,7 @@ func TestGetReportSummaryCacheError(t *testing.T) {
 func TestGetReportSummaryCacheIsPerUser(t *testing.T) {
 	ctx := context.Background()
 	txs := &fakeTransactions{summary: map[string]int64{"food": 200000}}
-	svc := New(&fakeBudgets{}, txs, Caches{Reports: &fakeCache{}, ReportTTL: time.Minute})
+	svc := newService(&fakeBudgets{}, txs, Caches{Reports: &fakeCache{}, ReportTTL: time.Minute})
 
 	if _, err := svc.GetReportSummary(ctx, 1, "2025-09-01", "2025-09-30"); err != nil {
 		t.Fatal(err)
@@ -125,9 +125,47 @@ func TestGetReportSummaryCacheIsPerUser(t *testing.T) {
 
 func TestGetReportSummaryBudgetsError(t *testing.T) {
 	dbErr := errors.New("connection refused")
-	svc := New(&fakeBudgets{err: dbErr}, &fakeTransactions{}, Caches{})
+	svc := newService(&fakeBudgets{err: dbErr}, &fakeTransactions{}, Caches{})
 
 	if _, err := svc.GetReportSummary(context.Background(), 1, "2025-09-01", "2025-09-30"); !errors.Is(err, dbErr) {
 		t.Errorf("expected wrapped db error, got %v", err)
+	}
+}
+
+// staleSnapshots отдаёт данные, прочитанные до последней записи: так выглядит отчёт,
+// который считался параллельно с добавлением траты.
+type staleSnapshots struct {
+	*fakeSnapshots
+}
+
+func (s staleSnapshots) ReportData(ctx context.Context, userID int64, from, to string) (ReportData, error) {
+	data, err := s.fakeSnapshots.ReportData(ctx, userID, from, to)
+	data.Version--
+	return data, err
+}
+
+func TestGetReportSummaryCachesUnderSnapshotVersion(t *testing.T) {
+	ctx := context.Background()
+	budgets := &fakeBudgets{}
+	txs := &fakeTransactions{summary: map[string]int64{"food": 100}}
+	cache := &fakeCache{}
+	svc := New(budgets, txs, staleSnapshots{&fakeSnapshots{budgets: budgets, txs: txs}}, Caches{Reports: cache, ReportTTL: time.Minute})
+
+	tx := domain.Transaction{UserID: 1, Amount: 100, Category: "food", Date: "2025-09-10"}
+	if err := svc.AddTransaction(ctx, &tx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.GetReportSummary(ctx, 1, "2025-09-01", "2025-09-30"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cache.data["report:summary:1:v0:2025-09-01:2025-09-30"]; !ok {
+		t.Fatalf("report must be cached under the snapshot version, keys: %v", cache.data)
+	}
+
+	if _, err := svc.GetReportSummary(ctx, 1, "2025-09-01", "2025-09-30"); err != nil {
+		t.Fatal(err)
+	}
+	if txs.summaryCalls != 2 {
+		t.Errorf("stale report must not be served for the current version, repository calls: %d", txs.summaryCalls)
 	}
 }
