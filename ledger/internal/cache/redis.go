@@ -73,12 +73,14 @@ func New(client *redis.Client, name string, metrics *Metrics) *Redis {
 func (r *Redis) Get(ctx context.Context, key string) ([]byte, bool, error) {
 	if r.paused() {
 		r.metrics.lookups.WithLabelValues(r.name, "skipped").Inc()
+		slog.Debug("cache skipped", "key", key)
 		return nil, false, nil
 	}
 	val, err := r.client.Get(ctx, key).Bytes()
 	if errors.Is(err, redis.Nil) {
 		r.succeeded()
 		r.metrics.lookups.WithLabelValues(r.name, "miss").Inc()
+		slog.Debug("cache miss", "key", key)
 		return nil, false, nil
 	}
 	if err != nil {
@@ -88,11 +90,13 @@ func (r *Redis) Get(ctx context.Context, key string) ([]byte, bool, error) {
 	}
 	r.succeeded()
 	r.metrics.lookups.WithLabelValues(r.name, "hit").Inc()
+	slog.Debug("cache hit", "key", key)
 	return val, true, nil
 }
 
 func (r *Redis) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
 	if r.paused() {
+		slog.Debug("cache set skipped", "key", key)
 		return nil
 	}
 	if err := r.client.Set(ctx, key, value, ttl).Err(); err != nil {
@@ -101,6 +105,7 @@ func (r *Redis) Set(ctx context.Context, key string, value []byte, ttl time.Dura
 		return fmt.Errorf("redis set %s: %w", key, err)
 	}
 	r.succeeded()
+	slog.Debug("cache set", "key", key, "ttl", ttl.String())
 	return nil
 }
 

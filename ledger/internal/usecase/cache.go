@@ -25,6 +25,7 @@ type Caches struct {
 }
 
 // readCache читает JSON из кеша в v. Ошибки кеша только логируются: при false значение берётся из БД.
+// Строки hit/miss/set пишет в лог сама реализация кеша, она знает, обращалась ли к Redis.
 func readCache(ctx context.Context, c Cache, key string, v any) bool {
 	data, ok, err := c.Get(ctx, key)
 	if err != nil {
@@ -32,7 +33,6 @@ func readCache(ctx context.Context, c Cache, key string, v any) bool {
 		return false
 	}
 	if !ok {
-		slog.Debug("cache miss", "key", key)
 		return false
 	}
 
@@ -43,7 +43,6 @@ func readCache(ctx context.Context, c Cache, key string, v any) bool {
 		slog.Warn("cache value is broken", "key", key, "err", err)
 		return false
 	}
-	slog.Debug("cache hit", "key", key)
 	return true
 }
 
@@ -55,7 +54,5 @@ func writeCache(ctx context.Context, c Cache, key string, v any, ttl time.Durati
 	}
 	if err := c.Set(ctx, key, data, ttl); err != nil {
 		slog.Warn("cache set failed", "key", key, "err", err)
-		return
 	}
-	slog.Debug("cache set", "key", key, "ttl", ttl.String())
 }
