@@ -2,6 +2,8 @@ package cache
 
 import (
 	"context"
+	"io"
+	"net"
 	"testing"
 	"time"
 
@@ -154,5 +156,68 @@ func TestRedisHangingServer(t *testing.T) {
 			t.Fatalf("cache did not recover after pause, last ok=%v err=%v", ok, err)
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// proxy принимает соединения на listenAddr и пересылает их в target.
+func proxy(t *testing.T, listenAddr, target string) {
+	t.Helper()
+	lis, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		t.Fatalf("listen %s: %v", listenAddr, err)
+	}
+	t.Cleanup(func() { lis.Close() })
+
+	go func() {
+		for {
+			conn, err := lis.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				up, err := net.Dial("tcp", target)
+				if err != nil {
+					return
+				}
+				defer up.Close()
+				go io.Copy(up, conn)
+				io.Copy(conn, up)
+			}()
+		}
+	}()
+}
+
+// Redis недоступен при старте сервиса и появляется позже по тому же адресу:
+// кеш начинает работать с тем же клиентом, без перезапуска.
+func TestRedisAppearsAfterStart(t *testing.T) {
+	ctx := context.Background()
+	redisAddr := startRedis(t)
+	addr := closedAddr(t)
+
+	client, err := Connect(ctx, addr, "", 0)
+	if err == nil {
+		t.Fatal("expected ping error while Redis is not there yet")
+	}
+	t.Cleanup(func() { client.Close() })
+	m := NewMetrics(prometheus.NewRegistry())
+	c := New(client, "report", m)
+	c.cooldown = 100 * time.Millisecond
+
+	if _, _, err := c.Get(ctx, "k"); err == nil {
+		t.Fatal("expected get error while Redis is not there yet")
+	}
+
+	proxy(t, addr, redisAddr)
+	time.Sleep(c.cooldown)
+
+	if err := c.Set(ctx, "k", []byte("v"), time.Minute); err != nil {
+		t.Fatalf("set after Redis appeared: %v", err)
+	}
+	if val, ok, err := c.Get(ctx, "k"); err != nil || !ok || string(val) != "v" {
+		t.Fatalf("expected hit after Redis appeared, got %q ok=%v err=%v", val, ok, err)
+	}
+	if got := testutil.ToFloat64(m.hits.WithLabelValues("report")); got != 1 {
+		t.Errorf("expected 1 hit, got %v", got)
 	}
 }
