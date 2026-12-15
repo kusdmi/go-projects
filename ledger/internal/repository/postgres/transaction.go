@@ -22,7 +22,8 @@ func NewTransactionRepository(db *sql.DB) *TransactionRepository {
 // Если у категории есть бюджет, его строка блокируется (SELECT ... FOR UPDATE) до конца
 // транзакции БД, и перед вставкой вызывается check с бюджетом и тратами за календарный месяц
 // даты транзакции. Параллельный запрос по той же категории ждёт блокировку и считает траты
-// уже с учётом этой записи, поэтому вместе они лимит не превысят.
+// уже с учётом этой записи, поэтому вместе они лимит не превысят. В той же транзакции БД
+// увеличивается версия данных пользователя.
 func (r *TransactionRepository) Add(ctx context.Context, tx *domain.Transaction, check func(b domain.Budget, monthSpent int64) error) error {
 	dbTx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -53,6 +54,9 @@ func (r *TransactionRepository) Add(ctx context.Context, tx *domain.Transaction,
 		Scan(&tx.ID, &tx.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("insert transaction: %w", err)
+	}
+	if err := bumpVersion(ctx, dbTx, tx.UserID); err != nil {
+		return err
 	}
 
 	if err := dbTx.Commit(); err != nil {
@@ -155,13 +159,17 @@ func scanTransactions(rows *sql.Rows, userID int64) ([]domain.Transaction, error
 
 // SummaryByCategory возвращает траты пользователя по категориям за период [from, to] в копейках.
 func (r *TransactionRepository) SummaryByCategory(ctx context.Context, userID int64, from, to string) (map[string]int64, error) {
+	return summaryByCategory(ctx, r.db, userID, from, to)
+}
+
+func summaryByCategory(ctx context.Context, q querier, userID int64, from, to string) (map[string]int64, error) {
 	query := `
 		SELECT category, (SUM(amount) * 100)::bigint
 		FROM expenses
 		WHERE user_id = $1 AND date BETWEEN $2 AND $3
 		GROUP BY category
 	`
-	rows, err := r.db.QueryContext(ctx, query, userID, from, to)
+	rows, err := q.QueryContext(ctx, query, userID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("select summary: %w", err)
 	}

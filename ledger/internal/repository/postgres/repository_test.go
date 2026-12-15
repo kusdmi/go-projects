@@ -44,7 +44,7 @@ func openTestDB(t *testing.T) *sql.DB {
 		t.Fatalf("migrate test db: %v", err)
 	}
 
-	if _, err := db.Exec("TRUNCATE TABLE expenses, budgets RESTART IDENTITY CASCADE"); err != nil {
+	if _, err := db.Exec("TRUNCATE TABLE expenses, budgets, cache_versions RESTART IDENTITY CASCADE"); err != nil {
 		t.Fatalf("truncate tables: %v", err)
 	}
 	return db

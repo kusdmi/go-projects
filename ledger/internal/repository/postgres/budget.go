@@ -17,16 +17,30 @@ func NewBudgetRepository(db *sql.DB) *BudgetRepository {
 	return &BudgetRepository{db: db}
 }
 
-// Set создаёт бюджет категории пользователя или обновляет лимит существующего.
+// Set создаёт бюджет категории пользователя или обновляет лимит существующего
+// и в той же транзакции БД увеличивает версию данных пользователя.
 func (r *BudgetRepository) Set(ctx context.Context, b domain.Budget) error {
+	dbTx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer dbTx.Rollback()
+
 	query := `
 		INSERT INTO budgets (user_id, category, limit_amount)
 		VALUES ($1, $2, $3::numeric / 100)
 		ON CONFLICT (user_id, category) DO UPDATE
 		SET limit_amount = EXCLUDED.limit_amount
 	`
-	if _, err := r.db.ExecContext(ctx, query, b.UserID, b.Category, b.Limit); err != nil {
+	if _, err := dbTx.ExecContext(ctx, query, b.UserID, b.Category, b.Limit); err != nil {
 		return fmt.Errorf("upsert budget: %w", err)
+	}
+	if err := bumpVersion(ctx, dbTx, b.UserID); err != nil {
+		return err
+	}
+
+	if err := dbTx.Commit(); err != nil {
+		return fmt.Errorf("commit: %w", err)
 	}
 	return nil
 }
@@ -49,13 +63,17 @@ func (r *BudgetRepository) Get(ctx context.Context, userID int64, category strin
 }
 
 func (r *BudgetRepository) List(ctx context.Context, userID int64) ([]domain.Budget, error) {
+	return listBudgets(ctx, r.db, userID)
+}
+
+func listBudgets(ctx context.Context, q querier, userID int64) ([]domain.Budget, error) {
 	query := `
 		SELECT category, (limit_amount * 100)::bigint
 		FROM budgets
 		WHERE user_id = $1
 		ORDER BY category
 	`
-	rows, err := r.db.QueryContext(ctx, query, userID)
+	rows, err := q.QueryContext(ctx, query, userID)
 	if err != nil {
 		return nil, fmt.Errorf("select budgets: %w", err)
 	}
