@@ -47,15 +47,17 @@ func run() error {
 		return err
 	}
 
-	caches := usecase.Caches{ReportTTL: cfg.ReportCacheTTL, BudgetsTTL: cfg.BudgetsCacheTTL}
 	rdb, err := cache.Connect(ctx, cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
 	if err != nil {
-		slog.Warn("redis unavailable, working without cache", "addr", cfg.RedisAddr, "err", err)
-	} else {
-		defer rdb.Close()
-		metrics := cache.NewMetrics(prometheus.DefaultRegisterer)
-		caches.Reports = cache.New(rdb, "reports", metrics)
-		caches.Budgets = cache.New(rdb, "budgets", metrics)
+		slog.Warn("redis unavailable at start, cache will be used when it is back", "addr", cfg.RedisAddr, "err", err)
+	}
+	defer rdb.Close()
+	metrics := cache.NewMetrics(prometheus.DefaultRegisterer)
+	caches := usecase.Caches{
+		Reports:    cache.New(rdb, "reports", metrics),
+		ReportTTL:  cfg.ReportCacheTTL,
+		Budgets:    cache.New(rdb, "budgets", metrics),
+		BudgetsTTL: cfg.BudgetsCacheTTL,
 	}
 
 	svc := usecase.New(

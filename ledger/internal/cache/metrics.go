@@ -13,7 +13,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	m := &Metrics{
 		lookups: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "ledger_cache_lookups_total",
-			Help: "Cache lookups by result: hit or miss.",
+			Help: "Cache lookups by result: hit, miss or skipped (Redis is paused after an error).",
 		}, []string{"cache", "result"}),
 		errors: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "ledger_cache_errors_total",
