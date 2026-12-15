@@ -47,7 +47,7 @@ services:
       dockerfile: ledger/Dockerfile
     environment:
       LEDGER_GRPC_ADDR: ":9090"
-      METRICS_ADDR: ":2112"
+      METRICS_ADDR: ":9100"
       LOG_LEVEL: ${LOG_LEVEL:-info}
       POSTGRES_DSN: ${POSTGRES_DSN:?set POSTGRES_DSN in .env}
       REDIS_ADDR: redis:6379
@@ -57,7 +57,7 @@ services:
       BUDGETS_CACHE_TTL: ${BUDGETS_CACHE_TTL:-30s}
     # Метрики Prometheus (/metrics) доступны только с этой машины.
     ports:
-      - "127.0.0.1:2112:2112"
+      - "127.0.0.1:9100:9100"
     depends_on:
       postgres:
         condition: service_healthy

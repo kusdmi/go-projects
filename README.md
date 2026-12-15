@@ -356,7 +356,7 @@ Gateway сам проверяет токен (401) и формат запрос�
 | `REDIS_PASSWORD` | пусто | пароль Redis |
 | `REPORT_CACHE_TTL` | `30s` | TTL кеша отчёта |
 | `BUDGETS_CACHE_TTL` | `30s` | TTL кеша списка бюджетов |
-| `METRICS_ADDR` | `:2112` | адрес HTTP-сервера метрик Ledger (`/metrics`), в compose опубликован на `127.0.0.1:2112` |
+| `METRICS_ADDR` | `:9100` | адрес HTTP-сервера метрик Ledger (`/metrics`), в compose опубликован на `127.0.0.1:9100` |
 | `HTTP_ADDR` | `:8080` | адрес HTTP-сервера Gateway |
 | `LEDGER_GRPC_ADDR` | `:9090` в Ledger, `localhost:9090` в Gateway | адрес, который слушает Ledger и к которому подключается Gateway |
 | `LEDGER_TIMEOUT` | `5s` | сколько Gateway ждёт ответа Ledger; если соединения так и нет — 503, если Ledger на связи, но не ответил — 504 |
@@ -469,16 +469,24 @@ make proto
 
 ### Метрики и логи
 
-Ledger отдаёт метрики Prometheus на `METRICS_ADDR` (по умолчанию `:2112`, путь `/metrics`). В compose порт
-опубликован только на `127.0.0.1:2112`.
+Ledger отдаёт метрики Prometheus на `METRICS_ADDR` (по умолчанию `:9100`, путь `/metrics`). В compose порт
+опубликован только на `127.0.0.1:9100`.
 
-| Метрика | Метки | Что считает |
-|---|---|---|
-| `ledger_cache_lookups_total` | `cache` (`reports`, `budgets`), `result` (`hit`, `miss`, `skipped`) | обращения к кешу; `skipped` — Redis пропущен после ошибки |
-| `ledger_cache_errors_total` | `cache`, `op` (`get`, `set`) | ошибки Redis при чтении и записи |
+У всех счётчиков есть метка `cache`: `report` или `budgets`.
 
-Отдельной метрики ошибок инвалидации нет: инвалидация — это обновление версии в транзакции записи. Если оно
-не удалось, не сохраняется и сама запись, и клиент получает ошибку.
+| Метрика | Что считает |
+|---|---|
+| `ledger_cache_hits_total{cache}` | значение найдено в Redis |
+| `ledger_cache_misses_total{cache}` | значения нет, посчитано из БД и записано в Redis |
+| `ledger_cache_errors_total{cache,op}` | `op="get"` и `op="set"` — ошибки Redis при чтении и записи, `op="version"` — не удалось прочитать версию данных из БД |
+| `ledger_cache_skipped_total{cache}` | Redis пропущен, потому что недавно была ошибка (см. ниже) |
+
+Что считать ошибкой инвалидации. Раньше инвалидация была отдельной операцией с Redis (`SCAN` и `DEL`) после
+записи, и она могла не выполниться, а запись при этом уже сохранена. Теперь инвалидация — это увеличение версии
+в той же транзакции БД, что и запись. Если оно не удалось, откатывается и сама запись, клиент получает ошибку,
+и устаревших данных в кеше не остаётся, поэтому отдельно считать здесь нечего. Единственное место, где версия
+может подвести, — её чтение перед обращением к кешу. Если оно упало, кеш пропускается, ответ считается из БД
+и всё равно кладётся в кеш под версией снимка, а ошибка идёт в `ledger_cache_errors_total{op="version"}`.
 
 Строки `cache hit`, `cache miss`, `cache set` (с `ttl`), а во время паузы после ошибки `cache skipped` и
 `cache set skipped` пишутся в лог с уровнем `DEBUG`. На каждом запросе это шум, поэтому они видны только при
@@ -487,7 +495,7 @@ Ledger отдаёт метрики Prometheus на `METRICS_ADDR` (по умол
 ### Если Redis недоступен
 
 - Ошибка Redis не ломает запрос: он отрабатывает через БД.
-- После ошибки кеш на 5 секунд перестаёт обращаться к Redis: чтение считается промахом (`result="skipped"`),
+- После ошибки кеш на 5 секунд перестаёт обращаться к Redis: чтение считается промахом (`ledger_cache_skipped_total`),
   запись пропускается. Иначе при зависшем Redis каждый запрос ждал бы таймаута (500 мс). В лог пишется
   одно предупреждение `redis unavailable, cache is bypassed`, а когда Redis снова отвечает — `redis available again`.
 - Если Redis недоступен уже при старте, Ledger всё равно стартует (`redis unavailable at start, ...`) и начинает
@@ -526,7 +534,7 @@ Ledger отдаёт метрики Prometheus на `METRICS_ADDR` (по умол
 | `REDIS_PASSWORD` | пусто | пароль Redis |
 | `REPORT_CACHE_TTL` | `30s` | TTL отчёта |
 | `BUDGETS_CACHE_TTL` | `30s` | TTL списка бюджетов |
-| `METRICS_ADDR` | `:2112` | адрес HTTP-сервера метрик Ledger |
+| `METRICS_ADDR` | `:9100` | адрес HTTP-сервера метрик Ledger |
 
 TTL задаётся в формате Go (`10s`, `1m`) и должен быть больше нуля, иначе Ledger не стартует.
 
@@ -583,6 +591,14 @@ TOKEN=$(curl -s -X POST http://localhost:8080/api/auth/login \
 
 **2. Два одинаковых запроса отчёта: miss, затем hit.**
 
+Счётчики до запросов (числа считаются с запуска Ledger и общие для всех пользователей, у вас могут быть другими):
+
+```bash
+curl -s localhost:9100/metrics | grep -E '^ledger_cache_(hits|misses)_total\{cache="report"'
+# ledger_cache_hits_total{cache="report"} 0
+# ledger_cache_misses_total{cache="report"} 0
+```
+
 ```bash
 curl -H "Authorization: Bearer $TOKEN" 'http://localhost:8080/api/reports/summary?from=2025-09-01&to=2025-09-30'
 curl -H "Authorization: Bearer $TOKEN" 'http://localhost:8080/api/reports/summary?from=2025-09-01&to=2025-09-30'
@@ -594,6 +610,14 @@ curl -H "Authorization: Bearer $TOKEN" 'http://localhost:8080/api/reports/summar
 {"time":"...","level":"DEBUG","msg":"cache miss","key":"report:summary:1:v0:2025-09-01:2025-09-30"}
 {"time":"...","level":"DEBUG","msg":"cache set","key":"report:summary:1:v0:2025-09-01:2025-09-30","ttl":"30s"}
 {"time":"...","level":"DEBUG","msg":"cache hit","key":"report:summary:1:v0:2025-09-01:2025-09-30"}
+```
+
+Счётчики после: первый запрос дал промах, второй — попадание.
+
+```bash
+curl -s localhost:9100/metrics | grep -E '^ledger_cache_(hits|misses)_total\{cache="report"'
+# ledger_cache_hits_total{cache="report"} 1
+# ledger_cache_misses_total{cache="report"} 1
 ```
 
 **3. Ключи и TTL в Redis.**
@@ -611,18 +635,7 @@ docker compose exec redis redis-cli GET report:summary:1:v0:2025-09-01:2025-09-3
 
 `KEYS` здесь только для демонстрации, сам Ledger ключи не ищет.
 
-**4. Метрики.**
-
-```bash
-curl -s localhost:2112/metrics | grep ledger_cache
-# ledger_cache_lookups_total{cache="reports",result="hit"} 1
-# ledger_cache_lookups_total{cache="reports",result="miss"} 1
-# ...
-```
-
-Счётчики общие для всех пользователей и считаются с запуска Ledger, поэтому числа могут быть больше.
-
-**5. Изменение бюджета: новая версия, следующий запрос снова miss.**
+**4. Изменение бюджета: новая версия, следующий запрос снова miss.**
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/budgets
@@ -646,7 +659,7 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/budgets
 После `POST /api/budgets` версия стала `1`, список читается из БД уже с новым бюджетом. Ключ `budgets:all:1:v0`
 остаётся в Redis, но его больше никто не читает, и он истекает по TTL.
 
-**6. Новая трата: отчёт пересчитывается.**
+**5. Новая трата: отчёт пересчитывается.**
 
 ```bash
 curl -X POST http://localhost:8080/api/transactions \
@@ -661,7 +674,7 @@ curl -H "Authorization: Bearer $TOKEN" 'http://localhost:8080/api/reports/summar
 {"time":"...","level":"DEBUG","msg":"cache set","key":"report:summary:1:v2:2025-09-01:2025-09-30","ttl":"30s"}
 ```
 
-**7. Работа без Redis.** Останавливаем Redis при работающем Ledger, запросы продолжают работать через БД:
+**6. Работа без Redis.** Останавливаем Redis при работающем Ledger, запросы продолжают работать через БД:
 
 ```bash
 docker compose stop redis
@@ -691,8 +704,8 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/budgets
 {"time":"...","level":"DEBUG","msg":"cache set","key":"budgets:all:1:v2","ttl":"30s"}
 ```
 
-В метриках появятся `ledger_cache_errors_total{cache="budgets",op="get"} 1` и пропуски
-`ledger_cache_lookups_total{...,result="skipped"}`, если запросы приходили во время паузы.
+В метриках появятся `ledger_cache_errors_total{cache="budgets",op="get"} 1` и
+`ledger_cache_skipped_total{cache="budgets"}`, если запросы приходили во время паузы.
 
 ## 8. Google Таблицы
 
