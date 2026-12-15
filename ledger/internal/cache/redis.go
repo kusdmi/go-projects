@@ -59,6 +59,13 @@ type Redis struct {
 }
 
 func New(client *redis.Client, name string, metrics *Metrics) *Redis {
+	// Счётчики создаются заранее, чтобы в /metrics были и нулевые значения.
+	for _, result := range []string{"hit", "miss", "skipped"} {
+		metrics.lookups.WithLabelValues(name, result)
+	}
+	for _, op := range []string{"get", "set"} {
+		metrics.errors.WithLabelValues(name, op)
+	}
 	return &Redis{client: client, name: name, metrics: metrics, cooldown: defaultCooldown}
 }
 
