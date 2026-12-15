@@ -34,12 +34,12 @@ func TestUnavailableRedisAtStart(t *testing.T) {
 	defer client.Close()
 
 	m := NewMetrics(prometheus.NewRegistry())
-	c := New(client, "reports", m)
+	c := New(client, "report", m)
 
 	if _, _, err := c.Get(ctx, "k"); err == nil {
 		t.Fatal("expected get error")
 	}
-	if got := testutil.ToFloat64(m.errors.WithLabelValues("reports", "get")); got != 1 {
+	if got := testutil.ToFloat64(m.errors.WithLabelValues("report", "get")); got != 1 {
 		t.Errorf("expected 1 get error, got %v", got)
 	}
 
@@ -54,7 +54,7 @@ func TestUnavailableRedisAtStart(t *testing.T) {
 	if d := time.Since(start); d > 50*time.Millisecond {
 		t.Errorf("paused cache must not touch Redis, took %v", d)
 	}
-	if got := testutil.ToFloat64(m.lookups.WithLabelValues("reports", "skipped")); got != 1 {
+	if got := testutil.ToFloat64(m.skipped.WithLabelValues("report")); got != 1 {
 		t.Errorf("expected 1 skipped lookup, got %v", got)
 	}
 }
@@ -62,7 +62,7 @@ func TestUnavailableRedisAtStart(t *testing.T) {
 func TestCanceledRequestDoesNotPauseCache(t *testing.T) {
 	client, _ := Connect(context.Background(), closedAddr(t), "", 0)
 	defer client.Close()
-	c := New(client, "reports", NewMetrics(prometheus.NewRegistry()))
+	c := New(client, "report", NewMetrics(prometheus.NewRegistry()))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

@@ -45,7 +45,7 @@ func TestRedisHitMissTTL(t *testing.T) {
 	ctx := context.Background()
 	client := connect(t, startRedis(t))
 	m := NewMetrics(prometheus.NewRegistry())
-	c := New(client, "reports", m)
+	c := New(client, "report", m)
 
 	if _, ok, err := c.Get(ctx, "report:summary:1:v0:2025-09-01:2025-09-30"); err != nil || ok {
 		t.Fatalf("expected miss, got ok=%v err=%v", ok, err)
@@ -71,10 +71,10 @@ func TestRedisHitMissTTL(t *testing.T) {
 		t.Fatalf("expected miss after ttl, got ok=%v err=%v", ok, err)
 	}
 
-	if got := testutil.ToFloat64(m.lookups.WithLabelValues("reports", "hit")); got != 1 {
+	if got := testutil.ToFloat64(m.hits.WithLabelValues("report")); got != 1 {
 		t.Errorf("expected 1 hit, got %v", got)
 	}
-	if got := testutil.ToFloat64(m.lookups.WithLabelValues("reports", "miss")); got != 2 {
+	if got := testutil.ToFloat64(m.misses.WithLabelValues("report")); got != 2 {
 		t.Errorf("expected 2 misses, got %v", got)
 	}
 }

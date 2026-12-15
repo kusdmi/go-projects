@@ -38,7 +38,7 @@ func redisCaches(t *testing.T) (Caches, *redis.Client) {
 
 	m := cache.NewMetrics(prometheus.NewRegistry())
 	return Caches{
-		Reports:    cache.New(client, "reports", m),
+		Reports:    cache.New(client, "report", m),
 		ReportTTL:  30 * time.Second,
 		Budgets:    cache.New(client, "budgets", m),
 		BudgetsTTL: 20 * time.Second,

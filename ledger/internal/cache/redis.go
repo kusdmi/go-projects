@@ -59,27 +59,21 @@ type Redis struct {
 }
 
 func New(client *redis.Client, name string, metrics *Metrics) *Redis {
-	// Счётчики создаются заранее, чтобы в /metrics были и нулевые значения.
-	for _, result := range []string{"hit", "miss", "skipped"} {
-		metrics.lookups.WithLabelValues(name, result)
-	}
-	for _, op := range []string{"get", "set"} {
-		metrics.errors.WithLabelValues(name, op)
-	}
+	metrics.init(name)
 	return &Redis{client: client, name: name, metrics: metrics, cooldown: defaultCooldown}
 }
 
 // Get возвращает ok=false, если ключа нет или Redis сейчас пропускается после ошибки.
 func (r *Redis) Get(ctx context.Context, key string) ([]byte, bool, error) {
 	if r.paused() {
-		r.metrics.lookups.WithLabelValues(r.name, "skipped").Inc()
+		r.metrics.skipped.WithLabelValues(r.name).Inc()
 		slog.Debug("cache skipped", "key", key)
 		return nil, false, nil
 	}
 	val, err := r.client.Get(ctx, key).Bytes()
 	if errors.Is(err, redis.Nil) {
 		r.succeeded()
-		r.metrics.lookups.WithLabelValues(r.name, "miss").Inc()
+		r.metrics.misses.WithLabelValues(r.name).Inc()
 		slog.Debug("cache miss", "key", key)
 		return nil, false, nil
 	}
@@ -89,7 +83,7 @@ func (r *Redis) Get(ctx context.Context, key string) ([]byte, bool, error) {
 		return nil, false, fmt.Errorf("redis get %s: %w", key, err)
 	}
 	r.succeeded()
-	r.metrics.lookups.WithLabelValues(r.name, "hit").Inc()
+	r.metrics.hits.WithLabelValues(r.name).Inc()
 	slog.Debug("cache hit", "key", key)
 	return val, true, nil
 }
@@ -107,6 +101,12 @@ func (r *Redis) Set(ctx context.Context, key string, value []byte, ttl time.Dura
 	r.succeeded()
 	slog.Debug("cache set", "key", key, "ttl", ttl.String())
 	return nil
+}
+
+// VersionFailed считает ошибку чтения версии данных: без версии нельзя построить ключ,
+// и запрос идёт мимо кеша.
+func (r *Redis) VersionFailed() {
+	r.metrics.errors.WithLabelValues(r.name, "version").Inc()
 }
 
 func (r *Redis) paused() bool {

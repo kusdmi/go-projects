@@ -54,7 +54,7 @@ func run() error {
 	defer rdb.Close()
 	metrics := cache.NewMetrics(prometheus.DefaultRegisterer)
 	caches := usecase.Caches{
-		Reports:    cache.New(rdb, "reports", metrics),
+		Reports:    cache.New(rdb, "report", metrics),
 		ReportTTL:  cfg.ReportCacheTTL,
 		Budgets:    cache.New(rdb, "budgets", metrics),
 		BudgetsTTL: cfg.BudgetsCacheTTL,
