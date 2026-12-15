@@ -37,10 +37,12 @@ func TestWritesBumpVersion(t *testing.T) {
 	mustVersion(1, 2)
 	mustVersion(2, 0)
 
-	rejected := errors.New("rejected")
-	reject := func(domain.Budget, int64) error { return rejected }
-	if err := txs.Add(ctx, &domain.Transaction{UserID: 1, Amount: 500, Category: "food", Date: "2025-09-10"}, reject); !errors.Is(err, rejected) {
-		t.Fatalf("expected check error, got %v", err)
+	over := domain.Transaction{UserID: 1, Amount: 100000, Category: "food", Date: "2025-09-11"}
+	err := txs.Add(ctx, &over, func(b domain.Budget, spent int64) error {
+		return b.CheckSpending(spent, over.Amount)
+	})
+	if !errors.Is(err, domain.ErrBudgetExceeded) {
+		t.Fatalf("expected budget exceeded, got %v", err)
 	}
 	mustVersion(1, 2)
 }
