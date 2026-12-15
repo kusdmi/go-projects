@@ -2,11 +2,17 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"example.com/finance/ledger/internal/cache"
 	"example.com/finance/ledger/internal/config"
@@ -47,8 +53,9 @@ func run() error {
 		slog.Warn("redis unavailable, working without cache", "addr", cfg.RedisAddr, "err", err)
 	} else {
 		defer rdb.Close()
-		c := cache.New(rdb)
-		caches.Reports, caches.Budgets = c, c
+		metrics := cache.NewMetrics(prometheus.DefaultRegisterer)
+		caches.Reports = cache.New(rdb, "reports", metrics)
+		caches.Budgets = cache.New(rdb, "budgets", metrics)
 	}
 
 	svc := usecase.New(
@@ -64,19 +71,36 @@ func run() error {
 	}
 	srv := ledgergrpc.NewServer(svc)
 
-	errCh := make(chan error, 1)
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", promhttp.Handler())
+	metricsSrv := &http.Server{Addr: cfg.MetricsAddr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+
+	errCh := make(chan error, 2)
 	go func() {
 		slog.Info("ledger started", "addr", cfg.GRPCAddr)
 		errCh <- srv.Serve(lis)
 	}()
+	go func() {
+		slog.Info("metrics server started", "addr", cfg.MetricsAddr)
+		if err := metricsSrv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+	}()
 
 	select {
 	case err := <-errCh:
+		srv.Stop()
+		metricsSrv.Close()
 		return err
 	case <-ctx.Done():
 		slog.Info("shutting down ledger")
 	}
 
 	srv.GracefulStop()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := metricsSrv.Shutdown(shutdownCtx); err != nil {
+		return err
+	}
 	return nil
 }

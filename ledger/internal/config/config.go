@@ -11,6 +11,7 @@ import (
 
 type Config struct {
 	GRPCAddr        string
+	MetricsAddr     string
 	LogLevel        slog.Level
 	PostgresDSN     string
 	RedisAddr       string
@@ -23,6 +24,7 @@ type Config struct {
 func Load() (Config, error) {
 	cfg := Config{
 		GRPCAddr:      getEnv("LEDGER_GRPC_ADDR", ":9090"),
+		MetricsAddr:   getEnv("METRICS_ADDR", ":2112"),
 		PostgresDSN:   os.Getenv("POSTGRES_DSN"),
 		RedisAddr:     getEnv("REDIS_ADDR", "localhost:6379"),
 		RedisPassword: os.Getenv("REDIS_PASSWORD"),

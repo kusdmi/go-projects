@@ -32,7 +32,7 @@ func readCache(ctx context.Context, c Cache, key string, v any) bool {
 		return false
 	}
 	if !ok {
-		slog.Info("cache miss", "key", key)
+		slog.Debug("cache miss", "key", key)
 		return false
 	}
 
@@ -43,7 +43,7 @@ func readCache(ctx context.Context, c Cache, key string, v any) bool {
 		slog.Warn("cache value is broken", "key", key, "err", err)
 		return false
 	}
-	slog.Info("cache hit", "key", key)
+	slog.Debug("cache hit", "key", key)
 	return true
 }
 
@@ -57,5 +57,5 @@ func writeCache(ctx context.Context, c Cache, key string, v any, ttl time.Durati
 		slog.Warn("cache set failed", "key", key, "err", err)
 		return
 	}
-	slog.Info("cache set", "key", key, "ttl", ttl.String())
+	slog.Debug("cache set", "key", key, "ttl", ttl.String())
 }
