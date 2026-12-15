@@ -14,10 +14,13 @@ import (
 	"example.com/finance/ledger/internal/domain"
 )
 
-// redisCaches поднимает Redis в контейнере и возвращает кеши сервиса поверх него
-// и клиент для проверки ключей. Без Docker тест пропускается.
-func redisCaches(t *testing.T) (Caches, *redis.Client) {
+// redisCaches поднимает Redis в контейнере и возвращает кеши сервиса поверх него, клиент для проверки
+// ключей и сам контейнер. Без Docker и в make test (-short) тест пропускается.
+func redisCaches(t *testing.T) (Caches, *redis.Client, *tcredis.RedisContainer) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("Redis container tests are skipped in -short mode, run make test-integration")
+	}
 	testcontainers.SkipIfProviderIsNotHealthy(t)
 
 	ctx := context.Background()
@@ -42,7 +45,7 @@ func redisCaches(t *testing.T) (Caches, *redis.Client) {
 		ReportTTL:  30 * time.Second,
 		Budgets:    cache.New(client, "budgets", m),
 		BudgetsTTL: 20 * time.Second,
-	}, client
+	}, client, ctr
 }
 
 func keys(t *testing.T, client *redis.Client) []string {
@@ -56,7 +59,7 @@ func keys(t *testing.T, client *redis.Client) []string {
 
 func TestRedisReportCache(t *testing.T) {
 	ctx := context.Background()
-	caches, client := redisCaches(t)
+	caches, client, _ := redisCaches(t)
 	budgets := &fakeBudgets{}
 	txs := &fakeTransactions{summary: map[string]int64{"food": 100}}
 	svc := newService(budgets, txs, caches)
@@ -110,7 +113,7 @@ func TestRedisReportCache(t *testing.T) {
 
 func TestRedisBudgetsCache(t *testing.T) {
 	ctx := context.Background()
-	caches, client := redisCaches(t)
+	caches, client, _ := redisCaches(t)
 	budgets := &fakeBudgets{}
 	svc := newService(budgets, &fakeTransactions{}, caches)
 
@@ -146,5 +149,28 @@ func TestRedisBudgetsCache(t *testing.T) {
 	list(2)
 	if budgets.listCalls != 3 {
 		t.Errorf("SetBudget of user 1 must rebuild only their list, repository calls: %d", budgets.listCalls)
+	}
+}
+
+func TestRedisDownReportFromDB(t *testing.T) {
+	ctx := context.Background()
+	caches, _, ctr := redisCaches(t)
+	txs := &fakeTransactions{summary: map[string]int64{"food": 100}}
+	svc := newService(&fakeBudgets{}, txs, caches)
+
+	if _, err := svc.GetReportSummary(ctx, 1, "2025-09-01", "2025-09-30"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctr.Stop(ctx, nil); err != nil {
+		t.Fatalf("stop redis: %v", err)
+	}
+
+	txs.summary = map[string]int64{"food": 300}
+	report, err := svc.GetReportSummary(ctx, 1, "2025-09-01", "2025-09-30")
+	if err != nil {
+		t.Fatalf("report must be built from db when Redis is down: %v", err)
+	}
+	if report.Total != 300 || txs.summaryCalls != 2 {
+		t.Errorf("expected report from db, got total %d after %d repository calls", report.Total, txs.summaryCalls)
 	}
 }

@@ -13,9 +13,12 @@ import (
 )
 
 // startRedis запускает отдельный Redis в контейнере на время теста и возвращает его адрес.
-// Без Docker тест пропускается.
+// Без Docker и в make test (-short) тест пропускается, контейнеры запускает make test-integration.
 func startRedis(t *testing.T) string {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("Redis container tests are skipped in -short mode, run make test-integration")
+	}
 	testcontainers.SkipIfProviderIsNotHealthy(t)
 
 	ctx := context.Background()
@@ -76,6 +79,29 @@ func TestRedisHitMissTTL(t *testing.T) {
 	}
 	if got := testutil.ToFloat64(m.misses.WithLabelValues("report")); got != 2 {
 		t.Errorf("expected 2 misses, got %v", got)
+	}
+}
+
+// Кеш не разбирает ключи, поэтому изоляцию пользователей и смену версии даёт сам ключ:
+// значение одного пользователя и одной версии не читается по ключу другого.
+func TestRedisKeysAreIsolated(t *testing.T) {
+	ctx := context.Background()
+	c := New(connect(t, startRedis(t)), "report", NewMetrics(prometheus.NewRegistry()))
+
+	if err := c.Set(ctx, "report:summary:1:v3:2025-09-01:2025-09-30", []byte(`{"Total":100}`), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{
+		"report:summary:2:v3:2025-09-01:2025-09-30",
+		"report:summary:1:v4:2025-09-01:2025-09-30",
+		"report:summary:1:v3:2025-09-01:2025-09-29",
+	} {
+		if _, ok, err := c.Get(ctx, key); err != nil || ok {
+			t.Errorf("%s: expected miss, got ok=%v err=%v", key, ok, err)
+		}
+	}
+	if _, ok, err := c.Get(ctx, "report:summary:1:v3:2025-09-01:2025-09-30"); err != nil || !ok {
+		t.Errorf("expected hit for own key, got ok=%v err=%v", ok, err)
 	}
 }
 

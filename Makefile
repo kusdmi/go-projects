@@ -21,8 +21,9 @@ fmt:
 proto:
 	cd api && $(BUF) lint && $(BUF) generate
 
+# -short пропускает тесты с Redis в контейнерах (Testcontainers), они идут в test-integration.
 test:
-	go test -race -count=1 -coverprofile=cover.out $(TEST_MODULES)
+	go test -race -count=1 -short -coverprofile=cover.out $(TEST_MODULES)
 	go tool cover -func=cover.out | tail -n 1
 
 test-integration:
