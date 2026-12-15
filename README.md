@@ -356,6 +356,7 @@ Gateway сам проверяет токен (401) и формат запрос�
 | `REDIS_PASSWORD` | пусто | пароль Redis |
 | `REPORT_CACHE_TTL` | `30s` | TTL кеша отчёта |
 | `BUDGETS_CACHE_TTL` | `30s` | TTL кеша списка бюджетов |
+| `METRICS_ADDR` | `:2112` | адрес HTTP-сервера метрик Ledger (`/metrics`), в compose опубликован на `127.0.0.1:2112` |
 | `HTTP_ADDR` | `:8080` | адрес HTTP-сервера Gateway |
 | `LEDGER_GRPC_ADDR` | `:9090` в Ledger, `localhost:9090` в Gateway | адрес, который слушает Ledger и к которому подключается Gateway |
 | `LEDGER_TIMEOUT` | `5s` | сколько Gateway ждёт ответа Ledger; если соединения так и нет — 503, если Ledger на связи, но не ответил — 504 |
@@ -381,12 +382,17 @@ make test-integration   # то же + тесты репозиториев на p
   (`ledger/internal/domain`, `auth/internal/domain`);
 - usecase — проверка бюджета, импорт, кеш hit/miss и инвалидация, с ручными фейками репозиториев и кеша
   (`ledger/internal/usecase`, `auth/internal/usecase`);
+- кеш Ledger на настоящем Redis через Testcontainers: hit, miss, TTL, изоляция пользователей, инвалидация,
+  зависший Redis (`ledger/internal/cache`, `ledger/internal/usecase/cache_redis_test.go`);
 - HTTP-хендлеры Gateway через `httptest` с фейковыми клиентами Ledger и Auth: коды 201/400/401/409/500 и формат ошибки
   (`gateway/internal/handler`), JWT-middleware (`gateway/internal/middleware`), mapping gRPC-кодов в HTTP
   (`gateway/internal/httperr`);
 - gRPC-серверы Ledger и Auth (`internal/transport/grpc`);
 - интеграционные тесты репозиториев на PostgreSQL, включая параллельные траты в одну категорию
   (`ledger/internal/repository/postgres`, `auth/internal/repository/postgres`).
+
+Тесты с Redis сами запускают контейнер `redis:7-alpine` через Testcontainers и удаляют его после себя, им нужен
+доступ к Docker. Без Docker они пропускаются.
 
 Интеграционные тесты берут базу только из `TEST_POSTGRES_DSN` и пропускаются, если переменная не задана.
 Они очищают таблицы, поэтому работают с отдельной базой `cashapp_test` в том же postgres из compose
@@ -419,55 +425,97 @@ make proto
 
 | Что кешируется | Ключ | TTL | Значение |
 |---|---|---|---|
-| отчёт `GET /api/reports/summary` (`GetReportSummary`) | `report:summary:{user_id}:{from}:{to}`, например `report:summary:1:2025-09-01:2025-09-30` | `REPORT_CACHE_TTL`, по умолчанию `30s` | JSON отчёта |
-| список бюджетов `GET /api/budgets` (`ListBudgets`) | `budgets:all:{user_id}`, например `budgets:all:1` | `BUDGETS_CACHE_TTL`, по умолчанию `30s` | JSON списка бюджетов |
+| отчёт `GET /api/reports/summary` (`GetReportSummary`) | `report:summary:{user_id}:v{version}:{from}:{to}`, например `report:summary:1:v3:2025-09-01:2025-09-30` | `REPORT_CACHE_TTL`, по умолчанию `30s` | JSON отчёта |
+| список бюджетов `GET /api/budgets` (`ListBudgets`) | `budgets:all:{user_id}:v{version}`, например `budgets:all:1:v3` | `BUDGETS_CACHE_TTL`, по умолчанию `30s` | JSON списка бюджетов |
 
 Даты в ключе — в формате `YYYY-MM-DD`. Значения хранятся JSON-строкой, суммы в них в копейках, как внутри Ledger.
 
-**Почему в ключах есть `user_id`.** В задании ключи `report:summary:<from>:<to>` и `budgets:all`. В этом проекте есть
-регистрация, и у каждого пользователя свои траты и бюджеты. Без `user_id` второй пользователь получил бы из кеша
-отчёт первого за тот же период. Поэтому к ключу из задания добавлен `user_id`. Его берёт из JWT Gateway и передаёт
-в Ledger в gRPC-запросе.
+В задании ключи `report:summary:<from>:<to>` и `budgets:all`. К ним добавлены две части:
+
+- **`user_id`.** В проекте есть регистрация, и у каждого пользователя свои траты и бюджеты. Без `user_id` второй
+  пользователь получил бы из кеша отчёт первого за тот же период. `user_id` Gateway берёт из JWT и передаёт в Ledger
+  в gRPC-запросе.
+- **`v{version}` — версия данных пользователя.** Это счётчик в PostgreSQL (таблица `cache_versions`, миграция
+  `00004`). Он увеличивается в той же транзакции БД, что и любая запись пользователя: новая трата, строка импорта,
+  создание или изменение бюджета. Как это заменяет удаление ключей — ниже.
 
 ### Как работает
 
 Чтение (отчёт и список бюджетов устроены одинаково):
 
-1. `GET` ключа. Если значение есть, оно разбирается из JSON и возвращается, в БД запрос не идёт — **cache hit**.
-2. Если ключа нет — **cache miss**: данные берутся из PostgreSQL (для отчёта — `SUM(amount) ... GROUP BY category`
-   за период плюс бюджеты пользователя), записываются в Redis командой `SET` с TTL (**cache set**) и возвращаются.
+1. Из PostgreSQL читается версия данных пользователя (один запрос по первичному ключу).
+2. `GET` ключа с этой версией. Если значение есть, оно разбирается из JSON и возвращается, отчёт не считается —
+   **cache hit**.
+3. Если ключа нет — **cache miss**. Версия, траты (`SUM(amount) ... GROUP BY category` за период) и бюджеты читаются
+   одной транзакцией `REPEATABLE READ`, то есть одним снимком БД. Результат записывается в Redis командой `SET` с TTL
+   под версией этого снимка (**cache set**) и возвращается.
 
-Инвалидация:
+Инвалидация. Ключи не удаляются: после записи у пользователя новая версия, и старые ключи больше никто не читает.
+Они сами истекают по TTL. В задании для `SetBudget` предложен `DEL budgets:all` или просто короткий TTL. Версия
+в ключе делает то же самое, но без гонок:
 
-- `POST /api/budgets` (создание или изменение бюджета) — `DEL budgets:all:{user_id}`. Это требование задания:
-  после изменения бюджета следующий `GET /api/budgets` снова идёт в БД.
-- Кроме того, при изменении бюджета, при успешном создании транзакции и после импорта CSV (если сохранена хотя бы
-  одна строка) удаляются все отчёты этого пользователя.
-  Их ищем через `SCAN` по шаблону `report:summary:{user_id}:*` (а не `KEYS`, чтобы не блокировать Redis) и удаляем `DEL`.
-  Удаляются отчёты за все периоды, потому что новая трата или новый лимит могут попасть в любой из них. В задании этого
-  нет, но без этого отчёт до 30 секунд показывал бы старые суммы.
-- Транзакция, отклонённая из-за превышения бюджета (409), ничего не меняет и кеш не трогает.
+- Версия растёт в одной транзакции с записью, поэтому не бывает момента, когда данные уже изменились, а кеш ещё нет.
+  Если упадёт Redis, сбросить кеш тоже ничего не помешает.
+- Отчёт, посчитанный параллельно с записью, попадает в кеш под версией своего снимка, то есть под старой. Устаревший
+  отчёт не может оказаться под новым ключом. С `DEL` такое было бы возможно: запрос посчитал отчёт до записи, другой
+  запрос сделал `DEL`, первый записал старый отчёт, и он жил бы ещё 30 секунд.
+- Не нужен `SCAN` по шаблону `report:summary:{user_id}:*`. Он проходит по всему пространству ключей, а Redis
+  однопоточный.
+- Работает при нескольких экземплярах Ledger: версия хранится в общей БД, а не в памяти процесса. Каждая команда
+  работает с одним ключом, поэтому всё подходит и для Redis Cluster.
 
-Каждый шаг пишется в лог Ledger (JSON, `log/slog`): `cache hit`, `cache miss`, `cache set` (с `ttl`), `cache invalidated`
-(по строке на каждый удалённый ключ).
+Версия общая для трат и бюджетов, поэтому новая трата сбрасывает и закешированный список бюджетов. Это лишний
+промах, но не ошибка. Транзакция, отклонённая из-за превышения бюджета (409), версию не меняет, и кеш остаётся.
 
-Ошибки Redis при чтении, записи и удалении только логируются с уровнем `WARN`, запрос всё равно отрабатывает
-через БД. Если Redis недоступен уже при старте Ledger, сервис пишет `redis unavailable, working without cache`
-и работает без кеша до перезапуска.
+### Метрики и логи
+
+Ledger отдаёт метрики Prometheus на `METRICS_ADDR` (по умолчанию `:2112`, путь `/metrics`). В compose порт
+опубликован только на `127.0.0.1:2112`.
+
+| Метрика | Метки | Что считает |
+|---|---|---|
+| `ledger_cache_lookups_total` | `cache` (`reports`, `budgets`), `result` (`hit`, `miss`, `skipped`) | обращения к кешу; `skipped` — Redis пропущен после ошибки |
+| `ledger_cache_errors_total` | `cache`, `op` (`get`, `set`) | ошибки Redis при чтении и записи |
+
+Отдельной метрики ошибок инвалидации нет: инвалидация — это обновление версии в транзакции записи. Если оно
+не удалось, не сохраняется и сама запись, и клиент получает ошибку.
+
+Строки `cache hit`, `cache miss`, `cache set` (с `ttl`), а во время паузы после ошибки `cache skipped` и
+`cache set skipped` пишутся в лог с уровнем `DEBUG`. На каждом запросе это шум, поэтому они видны только при
+`LOG_LEVEL=debug`. Ошибки Redis пишутся с уровнем `WARN`.
+
+### Если Redis недоступен
+
+- Ошибка Redis не ломает запрос: он отрабатывает через БД.
+- После ошибки кеш на 5 секунд перестаёт обращаться к Redis: чтение считается промахом (`result="skipped"`),
+  запись пропускается. Иначе при зависшем Redis каждый запрос ждал бы таймаута (500 мс). В лог пишется
+  одно предупреждение `redis unavailable, cache is bypassed`, а когда Redis снова отвечает — `redis available again`.
+- Если Redis недоступен уже при старте, Ledger всё равно стартует (`redis unavailable at start, ...`) и начинает
+  пользоваться кешем, как только Redis появится. Перезапуск не нужен.
 
 ### Где код
 
-- `ledger/internal/cache/redis.go` — подключение (`Connect` с проверкой `PING`) и операции `Get`, `Set`, `Delete`,
-  `DeleteMatch` (`SCAN` + `DEL`).
-- `ledger/internal/usecase/cache.go` — интерфейсы `ReportCache` и `BudgetCache`, через которые usecase работает с кешем,
-  и общие функции чтения и записи с логами hit/miss/set.
-- `ledger/internal/usecase/report.go` — кеш отчёта и инвалидация отчётов пользователя.
-- `ledger/internal/usecase/budget.go` — кеш списка бюджетов и его удаление после `SetBudget`.
-- `ledger/internal/usecase/transaction.go` и `import.go` — инвалидация отчётов после новой транзакции и импорта.
-- `ledger/cmd/main.go` — подключение при старте и запуск без Redis, `ledger/internal/config/config.go` — переменные окружения.
-- Тесты: `report_test.go`, `budget_test.go`, `transaction_test.go` в `ledger/internal/usecase` с ручным фейком кеша
-  (`fakes_test.go`): hit не ходит в БД, miss идёт в БД и пишет в кеш с нужным TTL, кеш раздельный для пользователей,
-  `SetBudget` и новая транзакция удаляют нужные ключи, ошибка Redis не ломает запрос.
+- `ledger/internal/cache/redis.go` — подключение (`Connect` с проверкой `PING`), `Get` и `Set` с логами hit/miss/set,
+  пауза после ошибок.
+- `ledger/internal/cache/metrics.go` — счётчики Prometheus.
+- `ledger/internal/usecase/cache.go` — интерфейс `Cache`, через который usecase работает с кешем, и общие функции
+  чтения и записи JSON.
+- `ledger/internal/usecase/report.go`, `budget.go` — кеш отчёта и списка бюджетов, ключи с версией.
+- `ledger/internal/repository/postgres/version.go` — увеличение версии в транзакции записи,
+  `snapshot.go` — чтение версии и данных одним снимком.
+- `ledger/migrations/00004_create_cache_versions.sql` — таблица версий.
+- `ledger/cmd/main.go` — подключение при старте и сервер метрик, `ledger/internal/config/config.go` — переменные окружения.
+
+Тесты:
+
+- `ledger/internal/usecase/*_test.go` с ручными фейками: hit не считает отчёт заново, miss идёт в БД и пишет в кеш
+  с нужным TTL, кеш раздельный для пользователей, после `SetBudget` и новой траты читается новая версия, отклонённая
+  трата кеш не сбрасывает. Отдельный тест проверяет, что отчёт по старому снимку пишется под старой версией.
+- `ledger/internal/cache/redis_container_test.go` и `ledger/internal/usecase/cache_redis_test.go` — на настоящем
+  Redis через Testcontainers: hit, miss, TTL, изоляция пользователей, инвалидация через версию, счётчики метрик,
+  зависший Redis (`CLIENT PAUSE`) и восстановление после него.
+- `ledger/internal/cache/redis_test.go` — Redis недоступен на старте (закрытый порт).
+- `ledger/internal/repository/postgres/snapshot_test.go` — версия растёт при записи и не растёт при отказе.
 
 ### Переменные окружения
 
@@ -478,6 +526,7 @@ make proto
 | `REDIS_PASSWORD` | пусто | пароль Redis |
 | `REPORT_CACHE_TTL` | `30s` | TTL отчёта |
 | `BUDGETS_CACHE_TTL` | `30s` | TTL списка бюджетов |
+| `METRICS_ADDR` | `:2112` | адрес HTTP-сервера метрик Ledger |
 
 TTL задаётся в формате Go (`10s`, `1m`) и должен быть больше нуля, иначе Ledger не стартует.
 
@@ -498,16 +547,21 @@ Ledger по умолчанию подключается к `localhost:6379`, б�
 
 ### Демонстрация
 
-Всё ниже выполняется на compose (`docker compose up -d --build`). Шаги с hit нужно делать в пределах 30 секунд
-после miss, иначе ключ истечёт по TTL и снова будет miss.
+Всё ниже выполняется на compose. Чтобы видеть hit и miss в логах, Ledger запускается с `LOG_LEVEL=debug`:
+
+```bash
+LOG_LEVEL=debug docker compose up -d --build
+```
+
+Шаги с hit нужно делать в пределах 30 секунд после miss, иначе ключ истечёт по TTL и снова будет miss.
 
 В отдельном терминале смотрим логи Ledger:
 
 ```bash
-docker compose logs -f --no-log-prefix ledger | grep '"cache'
+docker compose logs -f --no-log-prefix ledger | grep -E '"(cache|redis)'
 ```
 
-При старте Ledger в его логе (`docker compose logs ledger`) есть строка о подключении:
+При старте Ledger в его логе есть строка о подключении:
 
 ```
 {"time":"...","level":"INFO","msg":"redis connected","addr":"redis:6379","db":0}
@@ -525,7 +579,7 @@ TOKEN=$(curl -s -X POST http://localhost:8080/api/auth/login \
   -d '{"email":"redis-demo@example.com","password":"secret123"}' | jq -r .token)
 ```
 
-Ниже в ключах `1` — этот id, у вас он может быть другим.
+Ниже в ключах `1` — этот id, у вас он может быть другим. У нового пользователя версия данных `0`.
 
 **2. Два одинаковых запроса отчёта: miss, затем hit.**
 
@@ -537,72 +591,64 @@ curl -H "Authorization: Bearer $TOKEN" 'http://localhost:8080/api/reports/summar
 Ответы одинаковые, в логе Ledger:
 
 ```
-{"time":"...","level":"INFO","msg":"cache miss","key":"report:summary:1:2025-09-01:2025-09-30"}
-{"time":"...","level":"INFO","msg":"cache set","key":"report:summary:1:2025-09-01:2025-09-30","ttl":"30s"}
-{"time":"...","level":"INFO","msg":"cache hit","key":"report:summary:1:2025-09-01:2025-09-30"}
+{"time":"...","level":"DEBUG","msg":"cache miss","key":"report:summary:1:v0:2025-09-01:2025-09-30"}
+{"time":"...","level":"DEBUG","msg":"cache set","key":"report:summary:1:v0:2025-09-01:2025-09-30","ttl":"30s"}
+{"time":"...","level":"DEBUG","msg":"cache hit","key":"report:summary:1:v0:2025-09-01:2025-09-30"}
 ```
 
 **3. Ключи и TTL в Redis.**
 
 ```bash
 docker compose exec redis redis-cli KEYS '*'
-# 1) "report:summary:1:2025-09-01:2025-09-30"
+# 1) "report:summary:1:v0:2025-09-01:2025-09-30"
 
-docker compose exec redis redis-cli TTL report:summary:1:2025-09-01:2025-09-30
+docker compose exec redis redis-cli TTL report:summary:1:v0:2025-09-01:2025-09-30
 # (integer) 24        — сколько секунд осталось из 30, через 30 секунд ключ пропадёт (TTL вернёт -2)
 
-docker compose exec redis redis-cli GET report:summary:1:2025-09-01:2025-09-30
+docker compose exec redis redis-cli GET report:summary:1:v0:2025-09-01:2025-09-30
 # "{\"From\":\"2025-09-01\",\"To\":\"2025-09-30\",\"Months\":1,\"Categories\":[],\"Total\":0}"
 ```
 
-`KEYS` здесь только для демонстрации, сам Ledger ищет ключи через `SCAN`.
+`KEYS` здесь только для демонстрации, сам Ledger ключи не ищет.
 
-**4. Список бюджетов: miss, затем hit.**
+**4. Метрики.**
+
+```bash
+curl -s localhost:2112/metrics | grep ledger_cache
+# ledger_cache_lookups_total{cache="reports",result="hit"} 1
+# ledger_cache_lookups_total{cache="reports",result="miss"} 1
+# ...
+```
+
+Счётчики общие для всех пользователей и считаются с запуска Ledger, поэтому числа могут быть больше.
+
+**5. Изменение бюджета: новая версия, следующий запрос снова miss.**
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/budgets
-curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/budgets
-docker compose exec redis redis-cli TTL budgets:all:1
-# (integer) 28
-```
-
-```
-{"time":"...","level":"INFO","msg":"cache miss","key":"budgets:all:1"}
-{"time":"...","level":"INFO","msg":"cache set","key":"budgets:all:1","ttl":"30s"}
-{"time":"...","level":"INFO","msg":"cache hit","key":"budgets:all:1"}
-```
-
-**5. Изменение бюджета сбрасывает кеш.**
-
-```bash
 curl -X POST http://localhost:8080/api/budgets \
   -H "Authorization: Bearer $TOKEN" \
   -d '{"category":"food","limit":1000}'
 # {"category":"food","limit":1000.00}
-```
-
-```
-{"time":"...","level":"INFO","msg":"cache invalidated","key":"budgets:all:1"}
-{"time":"...","level":"INFO","msg":"cache invalidated","key":"report:summary:1:2025-09-01:2025-09-30"}
-```
-
-Строка про отчёт появится, только если его ключ ещё не истёк. Следующий запрос списка снова идёт в БД и уже
-содержит новый бюджет:
-
-```bash
 curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/budgets
 # [{"category":"food","limit":1000.00}]
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/budgets
 ```
 
 ```
-{"time":"...","level":"INFO","msg":"cache miss","key":"budgets:all:1"}
-{"time":"...","level":"INFO","msg":"cache set","key":"budgets:all:1","ttl":"30s"}
+{"time":"...","level":"DEBUG","msg":"cache miss","key":"budgets:all:1:v0"}
+{"time":"...","level":"DEBUG","msg":"cache set","key":"budgets:all:1:v0","ttl":"30s"}
+{"time":"...","level":"DEBUG","msg":"cache miss","key":"budgets:all:1:v1"}
+{"time":"...","level":"DEBUG","msg":"cache set","key":"budgets:all:1:v1","ttl":"30s"}
+{"time":"...","level":"DEBUG","msg":"cache hit","key":"budgets:all:1:v1"}
 ```
 
-**6. Новая трата сбрасывает отчёты пользователя.**
+После `POST /api/budgets` версия стала `1`, список читается из БД уже с новым бюджетом. Ключ `budgets:all:1:v0`
+остаётся в Redis, но его больше никто не читает, и он истекает по TTL.
+
+**6. Новая трата: отчёт пересчитывается.**
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" 'http://localhost:8080/api/reports/summary?from=2025-09-01&to=2025-09-30'
 curl -X POST http://localhost:8080/api/transactions \
   -H "Authorization: Bearer $TOKEN" \
   -d '{"amount":250.50,"category":"food","date":"2025-09-10"}'
@@ -611,11 +657,8 @@ curl -H "Authorization: Bearer $TOKEN" 'http://localhost:8080/api/reports/summar
 ```
 
 ```
-{"time":"...","level":"INFO","msg":"cache miss","key":"report:summary:1:2025-09-01:2025-09-30"}
-{"time":"...","level":"INFO","msg":"cache set","key":"report:summary:1:2025-09-01:2025-09-30","ttl":"30s"}
-{"time":"...","level":"INFO","msg":"cache invalidated","key":"report:summary:1:2025-09-01:2025-09-30"}
-{"time":"...","level":"INFO","msg":"cache miss","key":"report:summary:1:2025-09-01:2025-09-30"}
-{"time":"...","level":"INFO","msg":"cache set","key":"report:summary:1:2025-09-01:2025-09-30","ttl":"30s"}
+{"time":"...","level":"DEBUG","msg":"cache miss","key":"report:summary:1:v2:2025-09-01:2025-09-30"}
+{"time":"...","level":"DEBUG","msg":"cache set","key":"report:summary:1:v2:2025-09-01:2025-09-30","ttl":"30s"}
 ```
 
 **7. Работа без Redis.** Останавливаем Redis при работающем Ledger, запросы продолжают работать через БД:
@@ -626,35 +669,30 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/budgets
 # [{"category":"food","limit":1000.00}]
 ```
 
-В логе Ledger вместо hit/miss предупреждения:
+В логе Ledger одно предупреждение, дальше Redis 5 секунд не трогается:
 
 ```
-{"time":"...","level":"WARN","msg":"cache get failed","key":"budgets:all:1","err":"redis get budgets:all:1: dial tcp: lookup redis ..."}
-{"time":"...","level":"WARN","msg":"cache set failed","key":"budgets:all:1","err":"redis set budgets:all:1: dial tcp: lookup redis ..."}
+{"time":"...","level":"WARN","msg":"redis unavailable, cache is bypassed","cache":"budgets","cooldown":"5s","err":"dial tcp: lookup redis ..."}
+{"time":"...","level":"WARN","msg":"cache get failed","key":"budgets:all:1:v2","err":"redis get budgets:all:1:v2: dial tcp: lookup redis ..."}
+{"time":"...","level":"DEBUG","msg":"cache set skipped","key":"budgets:all:1:v2"}
 ```
 
-Если перезапустить Ledger без Redis, он всё равно стартует и работает без кеша:
-
-```bash
-docker compose restart ledger
-docker compose logs --no-log-prefix ledger | grep -E 'redis unavailable|ledger started' | tail -n 2
-# {"time":"...","level":"WARN","msg":"redis unavailable, working without cache","addr":"redis:6379","err":"ping redis: ..."}
-# {"time":"...","level":"INFO","msg":"ledger started","addr":":9090"}
-```
-
-После перезапуска контейнер Ledger может получить новый IP-адрес. Gateway узнаёт его не сразу, поэтому до 30 секунд
-запросы могут возвращать 503 `unavailable`, потом соединение восстанавливается само.
-
-Возвращаем Redis и перезапускаем Ledger, чтобы он снова подключился к кешу:
+Возвращаем Redis. Перезапускать Ledger не нужно: через несколько секунд кеш снова работает.
 
 ```bash
 docker compose start redis
-docker compose restart ledger
-docker compose logs --no-log-prefix ledger | grep 'redis connected' | tail -n 1
-# {"time":"...","level":"INFO","msg":"redis connected","addr":"redis:6379","db":0}
+sleep 6
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/budgets
 ```
 
-Если Redis пропал и вернулся, пока Ledger работал, перезапуск не нужен: кеш снова начнёт работать сам.
+```
+{"time":"...","level":"INFO","msg":"redis available again","cache":"budgets"}
+{"time":"...","level":"DEBUG","msg":"cache miss","key":"budgets:all:1:v2"}
+{"time":"...","level":"DEBUG","msg":"cache set","key":"budgets:all:1:v2","ttl":"30s"}
+```
+
+В метриках появятся `ledger_cache_errors_total{cache="budgets",op="get"} 1` и пропуски
+`ledger_cache_lookups_total{...,result="skipped"}`, если запросы приходили во время паузы.
 
 ## 8. Google Таблицы
 
