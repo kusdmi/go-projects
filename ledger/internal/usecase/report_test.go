@@ -169,3 +169,25 @@ func TestGetReportSummaryCachesUnderSnapshotVersion(t *testing.T) {
 		t.Errorf("stale report must not be served for the current version, repository calls: %d", txs.summaryCalls)
 	}
 }
+
+func TestGetReportSummaryVersionError(t *testing.T) {
+	budgets := &fakeBudgets{}
+	txs := &fakeTransactions{summary: map[string]int64{"food": 200000}}
+	cache := &fakeCache{}
+	snaps := &fakeSnapshots{budgets: budgets, txs: txs, versionErr: errors.New("connection reset")}
+	svc := New(budgets, txs, snaps, Caches{Reports: cache, ReportTTL: time.Minute})
+
+	report, err := svc.GetReportSummary(context.Background(), 1, "2025-09-01", "2025-09-30")
+	if err != nil {
+		t.Fatalf("version error must not fail the report: %v", err)
+	}
+	if report.Total != 200000 {
+		t.Errorf("unexpected report: %+v", report)
+	}
+	if cache.versionFailed != 1 {
+		t.Errorf("version error must be counted, got %d", cache.versionFailed)
+	}
+	if _, ok := cache.data["report:summary:1:v0:2025-09-01:2025-09-30"]; !ok {
+		t.Errorf("report must be cached under the snapshot version, keys: %v", cache.data)
+	}
+}

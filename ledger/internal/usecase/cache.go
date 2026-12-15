@@ -14,6 +14,8 @@ import (
 type Cache interface {
 	Get(ctx context.Context, key string) ([]byte, bool, error)
 	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
+	// VersionFailed отмечает в метриках, что версию данных прочитать не удалось и кеш пропущен.
+	VersionFailed()
 }
 
 // Caches — кеши сервиса. Нулевое значение (или nil в поле кеша) — работа без кеша.
@@ -22,6 +24,18 @@ type Caches struct {
 	ReportTTL  time.Duration
 	Budgets    Cache
 	BudgetsTTL time.Duration
+}
+
+// cacheVersion возвращает версию данных пользователя для ключа кеша. Если версию прочитать
+// не удалось, кеш пропускается: значение посчитается из БД и запишется под версией снимка.
+func (s *Service) cacheVersion(ctx context.Context, c Cache, userID int64) (int64, bool) {
+	version, err := s.snapshots.Version(ctx, userID)
+	if err != nil {
+		c.VersionFailed()
+		slog.Warn("read cache version", "user_id", userID, "err", err)
+		return 0, false
+	}
+	return version, true
 }
 
 // readCache читает JSON из кеша в v. Ошибки кеша только логируются: при false значение берётся из БД.

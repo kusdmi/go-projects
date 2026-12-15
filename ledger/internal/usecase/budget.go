@@ -34,12 +34,8 @@ func (s *Service) ListBudgets(ctx context.Context, userID int64) ([]domain.Budge
 
 	cache := s.caches.Budgets
 	if cache != nil {
-		version, err := s.snapshots.Version(ctx, userID)
-		if err != nil {
-			return nil, fmt.Errorf("list budgets: %w", err)
-		}
 		var cached []domain.Budget
-		if readCache(ctx, cache, budgetsKey(userID, version), &cached) {
+		if version, ok := s.cacheVersion(ctx, cache, userID); ok && readCache(ctx, cache, budgetsKey(userID, version), &cached) {
 			return cached, nil
 		}
 	}

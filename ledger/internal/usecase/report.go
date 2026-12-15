@@ -11,7 +11,8 @@ import (
 // лимит и процент для категорий с бюджетом, общий итог. Результат кешируется.
 //
 // Сначала читается версия данных пользователя: если с прошлого отчёта траты или бюджеты
-// менялись, версия уже другая и в кеш никто не попадёт. При промахе версия, траты и бюджеты
+// менялись, версия уже другая и в кеш никто не попадёт. Если версию прочитать не удалось,
+// кеш пропускается. При промахе версия, траты и бюджеты
 // читаются одним снимком БД, и отчёт пишется в кеш под версией этого снимка. Так даже отчёт,
 // посчитанный параллельно с записью, не окажется в кеше под новой версией.
 func (s *Service) GetReportSummary(ctx context.Context, userID int64, from, to string) (domain.Report, error) {
@@ -24,12 +25,8 @@ func (s *Service) GetReportSummary(ctx context.Context, userID int64, from, to s
 
 	cache := s.caches.Reports
 	if cache != nil {
-		version, err := s.snapshots.Version(ctx, userID)
-		if err != nil {
-			return domain.Report{}, fmt.Errorf("report summary: %w", err)
-		}
 		var cached domain.Report
-		if readCache(ctx, cache, reportKey(userID, version, from, to), &cached) {
+		if version, ok := s.cacheVersion(ctx, cache, userID); ok && readCache(ctx, cache, reportKey(userID, version, from, to), &cached) {
 			return cached, nil
 		}
 	}

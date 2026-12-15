@@ -117,40 +117,49 @@ func bump(writes map[int64]int64, userID int64) map[int64]int64 {
 
 // fakeSnapshots считает версией данных пользователя число его успешных записей в фейки,
 // как репозиторий, который увеличивает версию в каждой транзакции записи.
+// versionErr — ошибка только отдельного чтения версии, снимки при этом читаются.
 type fakeSnapshots struct {
-	budgets *fakeBudgets
-	txs     *fakeTransactions
-	err     error
+	budgets    *fakeBudgets
+	txs        *fakeTransactions
+	versionErr error
 }
 
 func (f *fakeSnapshots) Version(_ context.Context, userID int64) (int64, error) {
-	return f.budgets.writes[userID] + f.txs.writes[userID], f.err
+	if f.versionErr != nil {
+		return 0, f.versionErr
+	}
+	return f.version(userID), nil
 }
 
-func (f *fakeSnapshots) ReportData(ctx context.Context, userID int64, _, _ string) (ReportData, error) {
+func (f *fakeSnapshots) version(userID int64) int64 {
+	return f.budgets.writes[userID] + f.txs.writes[userID]
+}
+
+func (f *fakeSnapshots) ReportData(_ context.Context, userID int64, _, _ string) (ReportData, error) {
 	f.txs.summaryCalls++
 	budgets, err := f.budgets.list(userID)
 	if err != nil {
 		return ReportData{}, err
 	}
-	version, err := f.Version(ctx, userID)
-	return ReportData{Version: version, Spent: f.txs.summary, Budgets: budgets}, err
+	return ReportData{Version: f.version(userID), Spent: f.txs.summary, Budgets: budgets}, nil
 }
 
-func (f *fakeSnapshots) BudgetList(ctx context.Context, userID int64) (BudgetList, error) {
+func (f *fakeSnapshots) BudgetList(_ context.Context, userID int64) (BudgetList, error) {
 	budgets, err := f.budgets.list(userID)
 	if err != nil {
 		return BudgetList{}, err
 	}
-	version, err := f.Version(ctx, userID)
-	return BudgetList{Version: version, Budgets: budgets}, err
+	return BudgetList{Version: f.version(userID), Budgets: budgets}, nil
 }
 
 type fakeCache struct {
-	data   map[string][]byte
-	ttl    time.Duration
-	getErr error
+	data          map[string][]byte
+	ttl           time.Duration
+	getErr        error
+	versionFailed int
 }
+
+func (f *fakeCache) VersionFailed() { f.versionFailed++ }
 
 func (f *fakeCache) Get(_ context.Context, key string) ([]byte, bool, error) {
 	if f.getErr != nil {

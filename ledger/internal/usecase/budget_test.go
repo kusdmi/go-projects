@@ -178,3 +178,19 @@ func TestSetBudgetInvalidatesReports(t *testing.T) {
 		t.Errorf("report must include the new budget, got %+v", report)
 	}
 }
+
+func TestListBudgetsVersionError(t *testing.T) {
+	budgets := &fakeBudgets{items: []domain.Budget{{UserID: 1, Category: "food", Limit: 1000}}}
+	txs := &fakeTransactions{}
+	cache := &fakeCache{}
+	snaps := &fakeSnapshots{budgets: budgets, txs: txs, versionErr: errors.New("connection reset")}
+	svc := New(budgets, txs, snaps, Caches{Budgets: cache, BudgetsTTL: time.Minute})
+
+	got, err := svc.ListBudgets(context.Background(), 1)
+	if err != nil {
+		t.Fatalf("version error must not fail the list: %v", err)
+	}
+	if len(got) != 1 || cache.versionFailed != 1 {
+		t.Errorf("expected list from db and counted version error, got %+v and %d", got, cache.versionFailed)
+	}
+}
