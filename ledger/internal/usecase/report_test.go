@@ -191,3 +191,35 @@ func TestGetReportSummaryVersionError(t *testing.T) {
 		t.Errorf("report must be cached under the snapshot version, keys: %v", cache.data)
 	}
 }
+
+// cancelingSnapshots отменяет запрос, пока отчёт считается: клиент ушёл, не дождавшись ответа.
+type cancelingSnapshots struct {
+	*fakeSnapshots
+	cancel context.CancelFunc
+}
+
+func (s cancelingSnapshots) ReportData(ctx context.Context, userID int64, from, to string) (ReportData, error) {
+	data, err := s.fakeSnapshots.ReportData(ctx, userID, from, to)
+	s.cancel()
+	return data, err
+}
+
+func TestGetReportSummaryCachesAfterClientCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	budgets := &fakeBudgets{}
+	txs := &fakeTransactions{summary: map[string]int64{"food": 100}}
+	cache := &fakeCache{}
+	snaps := cancelingSnapshots{&fakeSnapshots{budgets: budgets, txs: txs}, cancel}
+	svc := New(budgets, txs, snaps, Caches{Reports: cache, ReportTTL: time.Minute})
+
+	if _, err := svc.GetReportSummary(ctx, 1, "2025-09-01", "2025-09-30"); err != nil {
+		t.Fatal(err)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("request context must be canceled by the test")
+	}
+	if _, ok := cache.data["report:summary:1:v0:2025-09-01:2025-09-30"]; !ok || cache.setCtxErr != nil {
+		t.Errorf("report must be cached with a live context, cached=%v ctx err=%v", ok, cache.setCtxErr)
+	}
+}

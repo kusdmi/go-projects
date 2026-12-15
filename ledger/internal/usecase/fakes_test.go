@@ -157,6 +157,7 @@ type fakeCache struct {
 	ttl           time.Duration
 	getErr        error
 	versionFailed int
+	setCtxErr     error
 }
 
 func (f *fakeCache) VersionFailed() { f.versionFailed++ }
@@ -169,7 +170,8 @@ func (f *fakeCache) Get(_ context.Context, key string) ([]byte, bool, error) {
 	return v, ok, nil
 }
 
-func (f *fakeCache) Set(_ context.Context, key string, value []byte, ttl time.Duration) error {
+func (f *fakeCache) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
+	f.setCtxErr = ctx.Err()
 	if f.data == nil {
 		f.data = make(map[string][]byte)
 	}

@@ -60,12 +60,20 @@ func readCache(ctx context.Context, c Cache, key string, v any) bool {
 	return true
 }
 
+// cacheWriteTimeout ограничивает запись в кеш, которая не зависит от отмены запроса.
+// Больше таймаута клиента Redis, чтобы зависший Redis обнаруживал сам кеш и ставил паузу.
+const cacheWriteTimeout = time.Second
+
+// writeCache пишет значение в кеш. Значение уже посчитано, и отмена клиентского запроса
+// не должна помешать его сохранить, поэтому контекст запроса не отменяет запись.
 func writeCache(ctx context.Context, c Cache, key string, v any, ttl time.Duration) {
 	data, err := json.Marshal(v)
 	if err != nil {
 		slog.Warn("marshal cache value", "key", key, "err", err)
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cacheWriteTimeout)
+	defer cancel()
 	if err := c.Set(ctx, key, data, ttl); err != nil {
 		slog.Warn("cache set failed", "key", key, "err", err)
 	}
