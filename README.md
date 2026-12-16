@@ -17,7 +17,7 @@ Google Таблицы (Apps Script), curl
         ▼
      gateway ──gRPC──► auth ───► PostgreSQL (users)
         │
-        └─────gRPC──► ledger ──► PostgreSQL (budgets, expenses)
+        └─────gRPC──► ledger ──► PostgreSQL (budgets, expenses, cache_versions)
                           └────► Redis (кеш отчётов и бюджетов)
 ```
 
@@ -81,11 +81,12 @@ curl http://localhost:8080/ping
 # {"status":"ok"}
 ```
 
-Поднимаются `postgres`, `redis`, `auth`, `ledger` и `gateway`. Наружу публикуется порт gateway (`8080`, меняется через `GATEWAY_PORT`)
-и postgres — только на `127.0.0.1:5433`, для интеграционных тестов и отладки. Данные postgres лежат в volume `pgdata`
-и переживают перезапуск. Redis, ledger и auth наружу не публикуются, gateway ходит в них по gRPC внутри сети compose
-(`dns:///ledger:9090`, `dns:///auth:9091`). Ledger и auth работают с одной базой, но у каждого свои миграции и своя таблица версий
-Goose (`ledger_goose_db_version`, `auth_goose_db_version`). Остановить: `docker compose down` (или `make down`).
+Поднимаются `postgres`, `redis`, `auth`, `ledger` и `gateway`. Наружу публикуются порт gateway (`8080`, меняется через `GATEWAY_PORT`),
+postgres — только на `127.0.0.1:5433`, для интеграционных тестов и отладки, и метрики Ledger — только на `127.0.0.1:9100`.
+Данные postgres лежат в volume `pgdata` и переживают перезапуск. Redis, auth и gRPC-порт ledger наружу не публикуются,
+gateway ходит в ledger и auth по gRPC внутри сети compose (`dns:///ledger:9090`, `dns:///auth:9091`).
+Ledger и auth работают с одной базой, но у каждого свои миграции и своя таблица версий Goose
+(`ledger_goose_db_version`, `auth_goose_db_version`). Остановить: `docker compose down` (или `make down`).
 
 Gateway подключается к сервисам по адресам `dns:///ledger:9090` и `dns:///auth:9091` (`gateway/internal/client/conn.go`).
 При обрыве соединения gRPC-клиент заново спрашивает DNS, а пауза между такими запросами сокращена до 1 секунды
@@ -716,7 +717,7 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/budgets
 ```
 
 В логе Ledger два предупреждения: от пакета `cache` (Redis недоступен, следующие 5 секунд он не трогается)
-и от usecase (чтение из кеша не удалось, отчёт берётся из БД). Запись в кеш после расчёта уже пропускается:
+и от usecase (чтение из кеша не удалось, данные берутся из БД). Запись в кеш после расчёта уже пропускается:
 
 ```
 {"time":"...","level":"WARN","msg":"redis unavailable, cache is bypassed","cache":"budgets","cooldown":"5s","err":"dial tcp: lookup redis ..."}
