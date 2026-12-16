@@ -55,6 +55,8 @@ type fakeTransactions struct {
 	items        []domain.Transaction
 	budgets      []domain.Budget
 	addErr       error
+	failAt       int
+	batchCalls   int
 	lastFilter   domain.TransactionFilter
 	summary      map[string]int64
 	summaryCalls int
@@ -66,17 +68,8 @@ func (f *fakeTransactions) Add(_ context.Context, tx *domain.Transaction, check 
 	if f.addErr != nil {
 		return f.addErr
 	}
-	for _, b := range f.budgets {
-		if b.UserID != tx.UserID || b.Category != tx.Category {
-			continue
-		}
-		var spent int64
-		for _, old := range f.items {
-			if old.UserID == tx.UserID && old.Category == tx.Category && old.Date[:7] == tx.Date[:7] {
-				spent += old.Amount
-			}
-		}
-		if err := check(b, spent); err != nil {
+	if b, ok := f.budget(tx.UserID, tx.Category); ok {
+		if err := check(b, monthSpentIn(f.items, *tx)); err != nil {
 			return err
 		}
 	}
@@ -84,6 +77,56 @@ func (f *fakeTransactions) Add(_ context.Context, tx *domain.Transaction, check 
 	f.items = append(f.items, *tx)
 	f.writes = bump(f.writes, tx.UserID)
 	return nil
+}
+
+// AddBatch повторяет контракт репозитория: всё или ничего, версия растёт один раз.
+// failAt > 0 — номер транзакции (с 1), на которой «падает БД», как addErr, но в середине.
+func (f *fakeTransactions) AddBatch(_ context.Context, userID int64, txs []domain.Transaction, check func(domain.Transaction, domain.Budget, int64) error) ([]error, error) {
+	f.batchCalls++
+	if f.addErr != nil && f.failAt == 0 {
+		return nil, f.addErr
+	}
+	items := append([]domain.Transaction(nil), f.items...)
+	rejected := make([]error, len(txs))
+	saved := 0
+	for i, tx := range txs {
+		if f.failAt == i+1 {
+			return nil, f.addErr
+		}
+		if b, ok := f.budget(userID, tx.Category); ok {
+			if err := check(tx, b, monthSpentIn(items, tx)); err != nil {
+				rejected[i] = err
+				continue
+			}
+		}
+		tx.ID = int64(len(items) + 1)
+		items = append(items, tx)
+		saved++
+	}
+	f.items = items
+	if saved > 0 {
+		f.writes = bump(f.writes, userID)
+	}
+	return rejected, nil
+}
+
+func (f *fakeTransactions) budget(userID int64, category string) (domain.Budget, bool) {
+	for _, b := range f.budgets {
+		if b.UserID == userID && b.Category == category {
+			return b, true
+		}
+	}
+	return domain.Budget{}, false
+}
+
+func monthSpentIn(items []domain.Transaction, tx domain.Transaction) int64 {
+	var spent int64
+	for _, old := range items {
+		if old.UserID == tx.UserID && old.Category == tx.Category && old.Date[:7] == tx.Date[:7] {
+			spent += old.Amount
+		}
+	}
+	return spent
 }
 
 func (f *fakeTransactions) List(_ context.Context, userID int64, filter domain.TransactionFilter) ([]domain.Transaction, error) {

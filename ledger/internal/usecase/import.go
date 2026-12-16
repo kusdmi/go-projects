@@ -3,20 +3,19 @@ package usecase
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"sort"
 
 	"example.com/finance/ledger/internal/domain"
 )
 
-// ImportTransactions сохраняет транзакции из CSV в формате экспорта. Каждая строка сохраняется
-// отдельно с той же проверкой бюджета, что и AddTransaction, поэтому строки файла учитываются
+// ImportTransactions сохраняет транзакции из CSV в формате экспорта одной транзакцией БД.
+// Бюджет проверяется для каждой строки так же, как в AddTransaction, и строки файла учитываются
 // в тратах месяца для следующих строк. Невалидные строки и строки сверх бюджета попадают
 // в ImportResult.Errors, остальные сохраняются.
 //
 // Ошибка возвращается, если файл не разобрать целиком или сохранение упало не по вине строки
-// (например, недоступна БД). В последнем случае строки до упавшей уже сохранены.
+// (например, недоступна БД). В последнем случае не сохраняется ни одна строка.
 func (s *Service) ImportTransactions(ctx context.Context, userID int64, data []byte) (domain.ImportResult, error) {
 	if userID <= 0 {
 		return domain.ImportResult{}, domain.ErrUserRequired
@@ -26,20 +25,25 @@ func (s *Service) ImportTransactions(ctx context.Context, userID int64, data []b
 		return domain.ImportResult{}, err
 	}
 
-	res := domain.ImportResult{Total: len(rows) + len(rowErrs), Errors: rowErrs}
+	txs := make([]domain.Transaction, len(rows))
+	for i, row := range rows {
+		txs[i] = row.Transaction
+	}
+	check := func(tx domain.Transaction, b domain.Budget, monthSpent int64) error {
+		return b.CheckSpending(monthSpent, tx.Amount)
+	}
+	rejected, err := s.transactions.AddBatch(ctx, userID, txs, check)
+	if err != nil {
+		return domain.ImportResult{}, fmt.Errorf("import transactions: %w", err)
+	}
 
-	for _, row := range rows {
-		tx := row.Transaction
-		err := s.AddTransaction(ctx, &tx)
-		var ve *domain.ValidationError
-		switch {
-		case err == nil:
-			res.Imported++
-		case errors.Is(err, domain.ErrBudgetExceeded), errors.As(err, &ve):
-			res.Errors = append(res.Errors, domain.ImportError{Line: row.Line, Message: err.Error()})
-		default:
-			return domain.ImportResult{}, fmt.Errorf("import transactions: line %d: %w", row.Line, err)
+	res := domain.ImportResult{Total: len(rows) + len(rowErrs), Errors: rowErrs}
+	for i, err := range rejected {
+		if err != nil {
+			res.Errors = append(res.Errors, domain.ImportError{Line: rows[i].Line, Message: err.Error()})
+			continue
 		}
+		res.Imported++
 	}
 
 	sort.Slice(res.Errors, func(i, j int) bool {

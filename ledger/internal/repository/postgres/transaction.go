@@ -45,15 +45,8 @@ func (r *TransactionRepository) Add(ctx context.Context, tx *domain.Transaction,
 		}
 	}
 
-	query := `
-		INSERT INTO expenses (user_id, amount, category, description, date)
-		VALUES ($1, $2::numeric / 100, $3, $4, $5)
-		RETURNING id, created_at
-	`
-	err = dbTx.QueryRowContext(ctx, query, tx.UserID, tx.Amount, tx.Category, tx.Description, tx.Date).
-		Scan(&tx.ID, &tx.CreatedAt)
-	if err != nil {
-		return fmt.Errorf("insert transaction: %w", err)
+	if err := insertTransaction(ctx, dbTx, tx.UserID, tx); err != nil {
+		return err
 	}
 	if err := bumpVersion(ctx, dbTx, tx.UserID); err != nil {
 		return err
@@ -63,6 +56,109 @@ func (r *TransactionRepository) Add(ctx context.Context, tx *domain.Transaction,
 		return fmt.Errorf("commit: %w", err)
 	}
 	return nil
+}
+
+// AddBatch сохраняет транзакции пользователя userID в одной транзакции БД. Для транзакций
+// с бюджетом категории, как в Add, вызывается check с тратами за месяц, в которые входят
+// и уже сохранённые транзакции этого же вызова. Транзакции, для которых check вернул ошибку,
+// пропускаются, а ошибка возвращается в rejected под тем же индексом. Версия данных растёт
+// один раз в конце, если сохранена хотя бы одна транзакция. При ошибке БД не сохраняется ничего.
+func (r *TransactionRepository) AddBatch(ctx context.Context, userID int64, txs []domain.Transaction, check func(tx domain.Transaction, b domain.Budget, monthSpent int64) error) ([]error, error) {
+	dbTx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin: %w", err)
+	}
+	defer dbTx.Rollback()
+
+	budgets, err := lockBudgets(ctx, dbTx, userID, txs)
+	if err != nil {
+		return nil, err
+	}
+
+	rejected := make([]error, len(txs))
+	saved := 0
+	for i := range txs {
+		tx := &txs[i]
+		if b, ok := budgets[tx.Category]; ok {
+			spent, err := monthSpent(ctx, dbTx, userID, tx.Category, tx.Date)
+			if err != nil {
+				return nil, err
+			}
+			if err := check(*tx, b, spent); err != nil {
+				rejected[i] = err
+				continue
+			}
+		}
+		if err := insertTransaction(ctx, dbTx, userID, tx); err != nil {
+			return nil, err
+		}
+		saved++
+	}
+
+	if saved > 0 {
+		if err := bumpVersion(ctx, dbTx, userID); err != nil {
+			return nil, err
+		}
+	}
+	if err := dbTx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit: %w", err)
+	}
+	return rejected, nil
+}
+
+func insertTransaction(ctx context.Context, dbTx *sql.Tx, userID int64, tx *domain.Transaction) error {
+	query := `
+		INSERT INTO expenses (user_id, amount, category, description, date)
+		VALUES ($1, $2::numeric / 100, $3, $4, $5)
+		RETURNING id, created_at
+	`
+	err := dbTx.QueryRowContext(ctx, query, userID, tx.Amount, tx.Category, tx.Description, tx.Date).
+		Scan(&tx.ID, &tx.CreatedAt)
+	if err != nil {
+		return fmt.Errorf("insert transaction: %w", err)
+	}
+	tx.UserID = userID
+	return nil
+}
+
+// lockBudgets блокирует бюджеты всех категорий из txs одним запросом в порядке категорий.
+// Порядок одинаковый у всех вызовов, поэтому два параллельных импорта не ждут друг друга по кругу
+// (Add блокирует одну строку бюджета и тоже не может замкнуть цикл).
+func lockBudgets(ctx context.Context, dbTx *sql.Tx, userID int64, txs []domain.Transaction) (map[string]domain.Budget, error) {
+	categories := make([]string, 0, len(txs))
+	seen := make(map[string]bool)
+	for _, tx := range txs {
+		if !seen[tx.Category] {
+			seen[tx.Category] = true
+			categories = append(categories, tx.Category)
+		}
+	}
+
+	query := `
+		SELECT category, (limit_amount * 100)::bigint
+		FROM budgets
+		WHERE user_id = $1 AND category = ANY($2)
+		ORDER BY category
+		FOR UPDATE
+	`
+	rows, err := dbTx.QueryContext(ctx, query, userID, categories)
+	if err != nil {
+		return nil, fmt.Errorf("lock budgets: %w", err)
+	}
+	defer rows.Close()
+
+	budgets := make(map[string]domain.Budget)
+	for rows.Next() {
+		b := domain.Budget{UserID: userID}
+		if err := rows.Scan(&b.Category, &b.Limit); err != nil {
+			return nil, fmt.Errorf("scan budget: %w", err)
+		}
+		budgets[b.Category] = b
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("lock budgets: %w", err)
+	}
+	return budgets, nil
 }
 
 func lockBudget(ctx context.Context, dbTx *sql.Tx, userID int64, category string) (domain.Budget, bool, error) {

@@ -16,6 +16,12 @@ type TransactionRepository interface {
 	// с параллельными вызовами) считает траты за месяц даты транзакции, вызывает check
 	// и не сохраняет транзакцию, если check вернул ошибку.
 	Add(ctx context.Context, tx *domain.Transaction, check func(b domain.Budget, monthSpent int64) error) error
+	// AddBatch сохраняет транзакции одного пользователя в одной транзакции БД с той же проверкой
+	// бюджета, что и Add; траты месяца включают уже сохранённые транзакции этого вызова.
+	// Транзакции, для которых check вернул ошибку, не сохраняются, ошибка возвращается в rejected
+	// под тем же индексом. Версия данных растёт один раз, если сохранена хотя бы одна транзакция.
+	// При ошибке БД не сохраняется ничего.
+	AddBatch(ctx context.Context, userID int64, txs []domain.Transaction, check func(tx domain.Transaction, b domain.Budget, monthSpent int64) error) (rejected []error, err error)
 	List(ctx context.Context, userID int64, f domain.TransactionFilter) ([]domain.Transaction, error)
 	ListByPeriod(ctx context.Context, userID int64, from, to string) ([]domain.Transaction, error)
 }

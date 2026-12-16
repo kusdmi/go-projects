@@ -46,6 +46,9 @@ func TestImportTransactions(t *testing.T) {
 	if len(txs.items) != 3 {
 		t.Fatalf("expected 3 saved transactions, got %+v", txs.items)
 	}
+	if txs.batchCalls != 1 || txs.writes[1] != 1 {
+		t.Errorf("expected one batch and one version bump, got %d batches, version %d", txs.batchCalls, txs.writes[1])
+	}
 	for _, tx := range txs.items {
 		if tx.UserID != 1 {
 			t.Errorf("expected transactions of user 1, got %+v", tx)
@@ -54,14 +57,32 @@ func TestImportTransactions(t *testing.T) {
 }
 
 func TestImportTransactionsNothingImported(t *testing.T) {
-	svc := newService(&fakeBudgets{}, &fakeTransactions{}, Caches{})
+	food := domain.Budget{UserID: 1, Category: "food", Limit: 100}
 
-	res, err := svc.ImportTransactions(context.Background(), 1, []byte("date,amount,category,description\n2025-09-01,-1,food,\n"))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	tests := []struct {
+		name string
+		csv  string
+	}{
+		{"invalid row", "date,amount,category,description\n2025-09-01,-1,food,\n"},
+		{"over budget", "date,amount,category,description\n2025-09-01,5,food,\n"},
 	}
-	if res.Total != 1 || res.Imported != 0 || res.Failed() != 1 {
-		t.Errorf("unexpected result %+v", res)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			txs := &fakeTransactions{budgets: []domain.Budget{food}}
+			svc := newService(&fakeBudgets{}, txs, Caches{})
+
+			res, err := svc.ImportTransactions(context.Background(), 1, []byte(tt.csv))
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if res.Total != 1 || res.Imported != 0 || res.Failed() != 1 {
+				t.Errorf("unexpected result %+v", res)
+			}
+			if txs.writes[1] != 0 {
+				t.Errorf("version must not change when nothing is saved, got %d", txs.writes[1])
+			}
+		})
 	}
 }
 
@@ -99,32 +120,16 @@ func TestImportTransactionsInvalidFile(t *testing.T) {
 	}
 }
 
-// flakyTransactions сохраняет ok транзакций, а потом возвращает err, как будто упала БД.
-type flakyTransactions struct {
-	*fakeTransactions
-	ok  int
-	err error
-}
-
-func (f *flakyTransactions) Add(ctx context.Context, tx *domain.Transaction, check func(domain.Budget, int64) error) error {
-	if len(f.items) >= f.ok {
-		return f.err
-	}
-	return f.fakeTransactions.Add(ctx, tx, check)
-}
-
-func TestImportTransactionsKeepsRowsBeforeFailure(t *testing.T) {
+func TestImportTransactionsSavesNothingOnRepositoryFailure(t *testing.T) {
 	dbErr := errors.New("connection refused")
-	inner := &fakeTransactions{}
-	txs := &flakyTransactions{fakeTransactions: inner, ok: 1, err: dbErr}
-	budgets := &fakeBudgets{}
-	svc := New(budgets, txs, &fakeSnapshots{budgets: budgets, txs: inner}, Caches{})
+	txs := &fakeTransactions{addErr: dbErr, failAt: 2}
+	svc := newService(&fakeBudgets{}, txs, Caches{})
 
 	csv := "date,amount,category,description\n2025-09-01,1,food,\n2025-09-02,1,food,\n"
 	if _, err := svc.ImportTransactions(context.Background(), 1, []byte(csv)); !errors.Is(err, dbErr) {
 		t.Fatalf("expected %v, got %v", dbErr, err)
 	}
-	if len(inner.items) != 1 {
-		t.Errorf("expected the row before the failure to stay saved, got %+v", inner.items)
+	if len(txs.items) != 0 || txs.writes[1] != 0 {
+		t.Errorf("expected nothing saved and no version change, got %+v, version %d", txs.items, txs.writes[1])
 	}
 }
