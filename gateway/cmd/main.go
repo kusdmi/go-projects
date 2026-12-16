@@ -32,6 +32,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	client.ConfigureDNS()
 	ledger, err := client.NewLedger(cfg.LedgerGRPCAddr, cfg.LedgerTimeout)
 	if err != nil {
 		return err
