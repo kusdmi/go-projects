@@ -84,8 +84,13 @@ curl http://localhost:8080/ping
 Поднимаются `postgres`, `redis`, `auth`, `ledger` и `gateway`. Наружу публикуется порт gateway (`8080`, меняется через `GATEWAY_PORT`)
 и postgres — только на `127.0.0.1:5433`, для интеграционных тестов и отладки. Данные postgres лежат в volume `pgdata`
 и переживают перезапуск. Redis, ledger и auth наружу не публикуются, gateway ходит в них по gRPC внутри сети compose
-(`ledger:9090`, `auth:9091`). Ledger и auth работают с одной базой, но у каждого свои миграции и своя таблица версий
+(`dns:///ledger:9090`, `dns:///auth:9091`). Ledger и auth работают с одной базой, но у каждого свои миграции и своя таблица версий
 Goose (`ledger_goose_db_version`, `auth_goose_db_version`). Остановить: `docker compose down` (или `make down`).
+
+Gateway подключается к сервисам по адресам `dns:///ledger:9090` и `dns:///auth:9091` (`gateway/internal/client/conn.go`).
+При обрыве соединения gRPC-клиент заново спрашивает DNS, а пауза между такими запросами сокращена до 1 секунды
+(`dns.SetMinResolutionInterval`, по умолчанию в gRPC 30 секунд). Поэтому после `docker compose restart ledger` Gateway быстро находит новый адрес
+контейнера: 503 отдаются около секунды, пока ledger поднимается.
 
 Публичный адрес для Google Таблиц даёт сервис `tunnel` под отдельным профилем, см. раздел [8. Google Таблицы](#8-google-таблицы).
 
@@ -358,9 +363,9 @@ Gateway сам проверяет токен (401) и формат запрос�
 | `BUDGETS_CACHE_TTL` | `30s` | TTL кеша списка бюджетов |
 | `METRICS_ADDR` | `:9100` | адрес HTTP-сервера метрик Ledger (`/metrics`), в compose опубликован на `127.0.0.1:9100` |
 | `HTTP_ADDR` | `:8080` | адрес HTTP-сервера Gateway |
-| `LEDGER_GRPC_ADDR` | `:9090` в Ledger, `localhost:9090` в Gateway | адрес, который слушает Ledger и к которому подключается Gateway |
+| `LEDGER_GRPC_ADDR` | `:9090` в Ledger, `localhost:9090` в Gateway | адрес, который слушает Ledger и к которому подключается Gateway; в Gateway — в формате gRPC, в compose `dns:///ledger:9090` (без схемы тоже используется DNS) |
 | `LEDGER_TIMEOUT` | `5s` | сколько Gateway ждёт ответа Ledger; если соединения так и нет — 503, если Ledger на связи, но не ответил — 504 |
-| `AUTH_GRPC_ADDR` | `:9091` в Auth, `localhost:9091` в Gateway | адрес, который слушает Auth и к которому подключается Gateway |
+| `AUTH_GRPC_ADDR` | `:9091` в Auth, `localhost:9091` в Gateway | адрес, который слушает Auth и к которому подключается Gateway; в compose `dns:///auth:9091` |
 | `AUTH_TIMEOUT` | `5s` | то же, что `LEDGER_TIMEOUT`, для вызовов Auth |
 | `LOG_LEVEL` | `info` | уровень логов (`debug`, `info`, `warn`, `error`) |
 | `TEST_POSTGRES_DSN` | — | база для интеграционных тестов |
@@ -705,7 +710,8 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/budgets
 # [{"category":"food","limit":1000.00}]
 ```
 
-В логе Ledger одно предупреждение, дальше Redis 5 секунд не трогается:
+В логе Ledger два предупреждения: от пакета `cache` (Redis недоступен, следующие 5 секунд он не трогается)
+и от usecase (чтение из кеша не удалось, отчёт берётся из БД). Запись в кеш после расчёта уже пропускается:
 
 ```
 {"time":"...","level":"WARN","msg":"redis unavailable, cache is bypassed","cache":"budgets","cooldown":"5s","err":"dial tcp: lookup redis ..."}
